@@ -62,12 +62,28 @@ namespace HeavyVehiclesWorld.Vehicles
 
         private void Awake()
         {
+            SyncVisibilityOnly();
+        }
+
+        private void Start()
+        {
             ValidateModelPresence();
         }
 
         private void OnValidate()
         {
-            ValidateModelPresence();
+            SyncVisibilityOnly();
+        }
+
+        private void SyncVisibilityOnly()
+        {
+            if (modelSlot == null)
+            {
+                Transform found = transform.Find("Model");
+                if (found != null) modelSlot = found;
+            }
+            if (modelSlot != null && placeholderVisuals != null)
+                placeholderVisuals.SetActive(modelSlot.childCount == 0);
         }
 
         /// <summary>

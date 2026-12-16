@@ -74,39 +74,134 @@ namespace HeavyVehiclesWorld.Vehicles
             _fieldSpawned = true;
         }
 
+        private static Mesh _sharedWheatMesh;
+        private static Material _sharedWheatMat;
+
         private GameObject CreateProceduralWheatStalk()
         {
+            EnsureSharedWheatAssets();
+
             var stalk = new GameObject("Wheat_Stalk");
-            var stem = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            stem.name = "Stem";
-            stem.transform.SetParent(stalk.transform, false);
-            stem.transform.localPosition = new Vector3(0f, 0.45f, 0f);
-            stem.transform.localScale = new Vector3(0.04f, 0.45f, 0.04f);
-            var sc = stem.GetComponent<Collider>();
-            if (sc != null) DestroyImmediate(sc);
+            var mf = stalk.AddComponent<MeshFilter>();
+            mf.sharedMesh = _sharedWheatMesh;
+            var mr = stalk.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = _sharedWheatMat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            mr.receiveShadows = true;
 
-            var head = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            head.name = "Head";
-            head.transform.SetParent(stalk.transform, false);
-            head.transform.localPosition = new Vector3(0f, 0.85f, 0f);
-            head.transform.localScale = new Vector3(0.12f, 0.25f, 0.12f);
-            var hc = head.GetComponent<Collider>();
-            if (hc != null) DestroyImmediate(hc);
-
-            Shader safeShader = Shader.Find("Universal Render Pipeline/Lit");
-            if (safeShader == null) safeShader = Shader.Find("Universal Render Pipeline/Simple Lit");
-            if (safeShader == null) safeShader = Shader.Find("Standard");
-            if (safeShader == null) safeShader = Shader.Find("Hidden/InternalErrorShader");
-            Material stalkMat = new Material(safeShader) { color = new Color(0.92f, 0.78f, 0.25f) };
-            stem.GetComponent<Renderer>().sharedMaterial = stalkMat;
-            head.GetComponent<Renderer>().sharedMaterial = stalkMat;
+            // Subtle natural rotation and height variation per wheat tuft
+            stalk.transform.localRotation = Quaternion.Euler(
+                Random.Range(-4f, 4f),
+                Random.Range(0f, 360f),
+                Random.Range(-4f, 4f));
+            stalk.transform.localScale = Vector3.one * Random.Range(0.88f, 1.16f);
 
             var col = stalk.AddComponent<BoxCollider>();
             col.isTrigger = true;
-            col.size = new Vector3(0.3f, 1.0f, 0.3f);
+            col.size = new Vector3(0.4f, 1.0f, 0.4f);
             col.center = new Vector3(0f, 0.5f, 0f);
 
             return stalk;
+        }
+
+        private static void EnsureSharedWheatAssets()
+        {
+            if (_sharedWheatMesh == null)
+            {
+                // Multi-stalk tufted wheat sheaf (5 thin tapered golden stalks + ears) in a single shared instanced mesh
+                var verts = new List<Vector3>();
+                var norms = new List<Vector3>();
+                var uvs = new List<Vector2>();
+                var tris = new List<int>();
+
+                Vector2[] offsets =
+                {
+                    new Vector2( 0.00f,  0.00f),
+                    new Vector2(-0.14f,  0.10f),
+                    new Vector2( 0.14f,  0.09f),
+                    new Vector2(-0.10f, -0.14f),
+                    new Vector2( 0.12f, -0.11f),
+                };
+
+                for (int s = 0; s < offsets.Length; s++)
+                {
+                    float ox = offsets[s].x;
+                    float oz = offsets[s].y;
+                    float h = 0.85f + (s % 3) * 0.10f;
+                    float tiltX = ox * 0.55f;
+                    float tiltZ = oz * 0.55f;
+                    float baseR = 0.016f;
+                    float headR = 0.042f;
+                    int segs = 3; // triangular prism stalk + plump ear -> very lightweight & organic silhouette
+
+                    int baseStart = verts.Count;
+                    float[] ringH = { 0f, h * 0.68f, h * 0.82f, h };
+                    float[] ringR = { baseR, baseR * 0.85f, headR, baseR * 0.35f };
+
+                    for (int r = 0; r < ringH.Length; r++)
+                    {
+                        float t = ringH[r] / h;
+                        float cx = ox + tiltX * t * t;
+                        float cz = oz + tiltZ * t * t;
+                        for (int k = 0; k < segs; k++)
+                        {
+                            float ang = (k / (float)segs) * Mathf.PI * 2f + s * 0.7f;
+                            Vector3 dir = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
+                            verts.Add(new Vector3(cx, ringH[r], cz) + dir * ringR[r]);
+                            norms.Add((dir + Vector3.up * 0.25f).normalized);
+                            uvs.Add(new Vector2((float)k / segs, t));
+                        }
+                    }
+
+                    for (int r = 0; r < ringH.Length - 1; r++)
+                    {
+                        int r0 = baseStart + r * segs;
+                        int r1 = r0 + segs;
+                        for (int k = 0; k < segs; k++)
+                        {
+                            int kNext = (k + 1) % segs;
+                            tris.Add(r0 + k);     tris.Add(r1 + k);     tris.Add(r1 + kNext);
+                            tris.Add(r0 + k);     tris.Add(r1 + kNext); tris.Add(r0 + kNext);
+                        }
+                    }
+                }
+
+                _sharedWheatMesh = new Mesh { name = "WheatTuft_Mesh" };
+                _sharedWheatMesh.SetVertices(verts);
+                _sharedWheatMesh.SetNormals(norms);
+                _sharedWheatMesh.SetUVs(0, uvs);
+                _sharedWheatMesh.SetTriangles(tris, 0);
+                _sharedWheatMesh.RecalculateBounds();
+            }
+
+            if (_sharedWheatMat == null)
+            {
+                Shader safeShader = Shader.Find("Universal Render Pipeline/Lit")
+                                 ?? Shader.Find("Universal Render Pipeline/Simple Lit")
+                                 ?? Shader.Find("Standard");
+                _sharedWheatMat = new Material(safeShader)
+                {
+                    name = "M_RealisticWheat",
+                    enableInstancing = true
+                };
+
+                // Vertical straw-green to warm golden-wheat ear gradient texture
+                int th = 32;
+                var grad = new Texture2D(1, th, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+                for (int y = 0; y < th; y++)
+                {
+                    float t = y / (float)(th - 1);
+                    Color c = Color.Lerp(new Color(0.36f, 0.38f, 0.14f), new Color(0.86f, 0.69f, 0.26f), Mathf.SmoothStep(0.1f, 0.85f, t));
+                    grad.SetPixel(0, y, c);
+                }
+                grad.Apply();
+
+                if (_sharedWheatMat.HasProperty("_BaseMap")) _sharedWheatMat.SetTexture("_BaseMap", grad);
+                if (_sharedWheatMat.HasProperty("_MainTex")) _sharedWheatMat.SetTexture("_MainTex", grad);
+                if (_sharedWheatMat.HasProperty("_BaseColor")) _sharedWheatMat.SetColor("_BaseColor", Color.white);
+                if (_sharedWheatMat.HasProperty("_Smoothness")) _sharedWheatMat.SetFloat("_Smoothness", 0.12f);
+                if (_sharedWheatMat.HasProperty("_Metallic")) _sharedWheatMat.SetFloat("_Metallic", 0f);
+            }
         }
 
         // ── Harvest ───────────────────────────────────────────────────────

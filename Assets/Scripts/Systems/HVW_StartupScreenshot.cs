@@ -17,7 +17,9 @@ namespace HeavyVehiclesWorld.Systems
     public class HVW_StartupScreenshot : MonoBehaviour
     {
         private static readonly string[] ANGLES_LABEL = { "front34", "side", "rear" };
-        private static readonly float[]  ANGLES_AZ    = { 45f, 90f, 180f };
+        private static readonly float[]  ANGLES_AZ    = { 38f, 90f, 180f };
+
+        private static HVW_StartupScreenshot _instance;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void AutoBootstrap()
@@ -27,12 +29,18 @@ namespace HeavyVehiclesWorld.Systems
             {
                 if (arg == "-hvwScreenshots") { wantScreenshots = true; break; }
             }
-            if (!wantScreenshots) return;
+            if (!wantScreenshots || _instance != null) return;
 
             var go = new GameObject("HVW_StartupScreenshotRunner");
-            go.AddComponent<HVW_StartupScreenshot>();
+            _instance = go.AddComponent<HVW_StartupScreenshot>();
             DontDestroyOnLoad(go);
             Debug.Log("[Screenshot] AutoBootstrap started with -hvwScreenshots flag.");
+        }
+
+        private void Awake()
+        {
+            if (_instance != null && _instance != this) { Destroy(this); return; }
+            _instance = this;
         }
 
         private void Start()
@@ -76,30 +84,39 @@ namespace HeavyVehiclesWorld.Systems
 
             var photoCamera = HVW_PhotoCamera.Instance ?? FindAnyObjectByType<HVW_PhotoCamera>();
 
-            // Iterate over all vehicle types in order
+            // Iterate over all vehicle types in order using PhotoCamera (orbit around vehicle front/side/rear)
+            var mainCam = Camera.main;
+            var followCam = mainCam != null ? mainCam.GetComponent<HVW_FollowCamera>() : null;
+            if (followCam != null) followCam.enabled = false;
+            if (mainCam != null && photoCamera != null) mainCam.enabled = false;
+
             var vehicleTypes = System.Enum.GetValues(typeof(Vehicles.VehicleType));
             foreach (Vehicles.VehicleType vType in vehicleTypes)
             {
+                Transform activeTarget = null;
                 if (initializer != null)
                 {
                     initializer.SwitchToVehicle(vType);
+                    activeTarget = initializer.ActiveVehicle != null ? initializer.ActiveVehicle.transform : null;
                 }
-                else
+                if (activeTarget == null)
                 {
                     var allVehicles = FindObjectsByType<VehicleController>(FindObjectsSortMode.None);
                     foreach (var v in allVehicles)
                     {
-                        if (v.vehicleType == vType)
-                        {
-                            if (photoCamera != null) photoCamera.Activate(v.transform);
-                            break;
-                        }
+                        if (v.vehicleType == vType) { activeTarget = v.transform; break; }
                     }
                 }
-                yield return new WaitForSeconds(1.5f);
 
                 if (photoCamera == null)
                     photoCamera = HVW_PhotoCamera.Instance ?? FindAnyObjectByType<HVW_PhotoCamera>();
+
+                if (photoCamera != null && activeTarget != null)
+                {
+                    photoCamera.orbitElevation = 18f;
+                    photoCamera.Activate(activeTarget);
+                }
+                yield return new WaitForSeconds(0.8f);
 
                 // For each camera angle
                 for (int a = 0; a < ANGLES_AZ.Length; a++)
@@ -107,15 +124,30 @@ namespace HeavyVehiclesWorld.Systems
                     if (photoCamera != null)
                     {
                         photoCamera.SetAzimuth(ANGLES_AZ[a]);
-                        yield return new WaitForSeconds(0.5f);
+                        yield return new WaitForSeconds(0.45f);
                     }
 
                     string filename = $"Step4_{vType}_{ANGLES_LABEL[a]}.png";
                     string path     = Path.Combine(shotDir, filename);
-                    ScreenCapture.CaptureScreenshot(path, 2); // 2× super-sampling
+                    ScreenCapture.CaptureScreenshot(path, 1);
                     yield return new WaitForEndOfFrame();
                     Debug.Log($"[Screenshot] Saved: {filename}");
                 }
+            }
+
+            // Extra world overview shot from elevated panoramic hill vantage (use saved mainCam ref!)
+            if (mainCam != null)
+            {
+                if (photoCamera != null) photoCamera.Deactivate();
+                if (followCam != null) followCam.enabled = false;
+                mainCam.enabled = true;
+                mainCam.transform.position = new Vector3(-52f, 24f, -52f);
+                mainCam.transform.LookAt(new Vector3(14f, 2f, 14f));
+                yield return new WaitForSeconds(0.6f);
+                string ovPath = Path.Combine(shotDir, "Step4_World_Overview.png");
+                ScreenCapture.CaptureScreenshot(ovPath, 1);
+                yield return new WaitForEndOfFrame();
+                Debug.Log("[Screenshot] Saved: Step4_World_Overview.png");
             }
 
             Debug.Log("[Screenshot] All screenshots complete. Quitting.");

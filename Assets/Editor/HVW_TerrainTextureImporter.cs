@@ -8,22 +8,15 @@ namespace HeavyVehiclesWorld.Editor
     /// <summary>
     /// Step 2 — Terrain Texture & Sky Importer.
     ///
-    /// Loads the PBR PNGs downloaded from Poly Haven (CC0) into Unity TerrainLayers
-    /// and swaps the procedural skybox for a real HDRI panoramic sky.
-    ///
-    /// Run via menu: HeavyVehiclesWorld → Step 2 → Apply Terrain Textures & Sky
-    ///
-    /// Asset paths expected (relative to Assets/):
-    ///   Textures/Terrain/grass_diff_1k.png   + grass_nor_1k.png   + grass_rough_1k.png
-    ///   Textures/Terrain/dirt_diff_1k.png    + dirt_nor_1k.png    + dirt_rough_1k.png
-    ///   Textures/Terrain/asphalt_diff_1k.png + asphalt_nor_1k.png + asphalt_rough_1k.png
-    ///   Textures/Terrain/rock_diff_1k.png    + rock_nor_1k.png    + rock_rough_1k.png
-    ///   Textures/Skybox/autumn_field_puresky_1k.hdr
+    /// Loads CC0 PBR maps (AmbientCG / Poly Haven) into Unity TerrainLayers with proper
+    /// URP MaskMaps (G = AO, A = 1 - Roughness) and configures the HDR Cubemap Skybox.
     /// </summary>
     public static class HVW_TerrainTextureImporter
     {
-        private const string TERRAIN_DIR = "Assets/Textures/Terrain";
-        private const string SKYBOX_DIR  = "Assets/Textures/Skybox";
+        private const string TERRAIN_DIR     = "Assets/Textures/Terrain";
+        private const string RES_TERRAIN_DIR = "Assets/Resources/Terrain";
+        private const string SKYBOX_DIR      = "Assets/Textures/Skybox";
+        private const string RES_SKYBOX_DIR  = "Assets/Resources/Skybox";
 
         [MenuItem("HeavyVehiclesWorld/Step 2 - Apply Terrain Textures & Sky")]
         public static void ApplyTerrainTexturesAndSky()
@@ -31,74 +24,94 @@ namespace HeavyVehiclesWorld.Editor
             var report = new System.Text.StringBuilder();
             report.AppendLine("=== Step 2 Terrain Texture & Sky Report ===\n");
 
-            // 1. Force re-import all PNGs with correct settings
+            Directory.CreateDirectory(TERRAIN_DIR);
+            Directory.CreateDirectory(RES_TERRAIN_DIR);
+            Directory.CreateDirectory(SKYBOX_DIR);
+            Directory.CreateDirectory(RES_SKYBOX_DIR);
+            Directory.CreateDirectory("Assets/Terrain");
+
+            // 1. Pre-bake URP MaskMaps (R=0, G=AO, B=0, A=1-Roughness) BEFORE importing
+            var layerNames = new[] { "grass", "dirt", "asphalt", "rock" };
+            foreach (var name in layerNames)
+            {
+                BakeMaskMap(name, report);
+            }
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+
+            // 2. Apply clean import settings across Textures/ & Resources/
             SetTextureImportSettings();
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
-            // 2. Find the terrain in the scene
+            // 3. Find the terrain in the scene
             var terrain = Object.FindAnyObjectByType<Terrain>();
             if (terrain == null)
             {
-                report.AppendLine("❌ No Terrain found in scene. Run HVW_SceneGenerator first.");
+                report.AppendLine("❌ No Terrain found in scene.");
                 Debug.LogError(report.ToString());
-                if (!Application.isBatchMode)
-                    EditorUtility.DisplayDialog("Step 2", report.ToString(), "OK");
                 return;
             }
 
-            // 3. Build terrain layers from the downloaded textures
+            // 4. Build TerrainLayers with natural smoothness modulated by MaskMap
             var layers = new TerrainLayer[4];
-
             var layerDefs = new[]
             {
-                new { name="grass",   tile=new Vector2(8f,8f),   smooth=0.15f, metal=0.00f },
-                new { name="dirt",    tile=new Vector2(6f,6f),   smooth=0.10f, metal=0.00f },
-                new { name="asphalt", tile=new Vector2(10f,10f), smooth=0.30f, metal=0.05f },
-                new { name="rock",    tile=new Vector2(12f,12f), smooth=0.12f, metal=0.02f },
+                new { name="grass",   tile=new Vector2(10f,10f), smooth=1.0f, metal=0.00f },
+                new { name="dirt",    tile=new Vector2(8f,8f),   smooth=1.0f, metal=0.00f },
+                new { name="asphalt", tile=new Vector2(8f,8f),   smooth=1.0f, metal=0.02f },
+                new { name="rock",    tile=new Vector2(12f,12f), smooth=1.0f, metal=0.02f },
             };
 
             for (int i = 0; i < layerDefs.Length; i++)
             {
-                var def      = layerDefs[i];
-                var layer    = new TerrainLayer();
-                layer.name   = $"Layer_{char.ToUpper(def.name[0])}{def.name.Substring(1)}_PBR";
-                layer.tileSize  = def.tile;
+                var def = layerDefs[i];
+                string layerPath = $"Assets/Terrain/Layer_{def.name}_PBR.terrainlayer";
+                var layer = AssetDatabase.LoadAssetAtPath<TerrainLayer>(layerPath);
+                bool isNew = (layer == null);
+                if (isNew) layer = new TerrainLayer();
+
+                layer.name       = $"Layer_{char.ToUpper(def.name[0])}{def.name.Substring(1)}_PBR";
+                layer.tileSize   = def.tile;
                 layer.smoothness = def.smooth;
                 layer.metallic   = def.metal;
+                layer.normalScale = 1.0f;
 
-                // Diffuse
-                var diff = LoadTex($"{TERRAIN_DIR}/{def.name}_diff_1k.png", false);
+                var diff = LoadTexByBase(TERRAIN_DIR, $"{def.name}_diff_1k");
                 if (diff != null) { layer.diffuseTexture = diff; report.AppendLine($"✅ {def.name} diffuse loaded"); }
-                else              { report.AppendLine($"⚠️  {def.name}_diff_1k.png missing — procedural fallback"); layer.diffuseTexture = ProceduralFallback(def.name); }
+                else              { report.AppendLine($"⚠️ {def.name}_diff_1k missing"); layer.diffuseTexture = ProceduralFallback(def.name); }
 
-                // Normal
-                var nor = LoadTex($"{TERRAIN_DIR}/{def.name}_nor_1k.png", true);
+                var nor = LoadTexByBase(TERRAIN_DIR, $"{def.name}_nor_1k");
                 if (nor != null) { layer.normalMapTexture = nor; report.AppendLine($"✅ {def.name} normal loaded"); }
 
-                // Roughness (stored in maskMapTexture alpha on URP terrain)
-                var rough = LoadTex($"{TERRAIN_DIR}/{def.name}_rough_1k.png", false);
-                if (rough != null) { layer.maskMapTexture = rough; report.AppendLine($"✅ {def.name} roughness loaded"); }
+                var mask = LoadTexByBase(TERRAIN_DIR, $"{def.name}_mask_1k");
+                if (mask != null)
+                {
+                    layer.maskMapTexture = mask;
+                    report.AppendLine($"✅ {def.name} URP MaskMap (AO+Smoothness) loaded");
+                }
+                else
+                {
+                    layer.smoothness = 0.15f;
+                }
 
-                // Save as asset so it persists across domain reloads
-                string layerPath = $"Assets/Terrain/Layer_{def.name}_PBR.terrainlayer";
-                AssetDatabase.CreateAsset(layer, layerPath);
+                if (isNew) AssetDatabase.CreateAsset(layer, layerPath);
+                else EditorUtility.SetDirty(layer);
+
                 layers[i] = layer;
             }
 
-            // 4. Apply layers to terrain
             var td = terrain.terrainData;
             td.terrainLayers = layers;
             EditorUtility.SetDirty(td);
             report.AppendLine("\n✅ Terrain layers applied to TerrainData.");
 
-            // 5. Sky — load HDR and create a Cubemap-based skybox material
-            ApplyHDRISky(report);
+            // 5. Sky — HDR Cubemap Skybox
+            var skyMat = ApplyHDRISky(report);
 
-            // 6. Fix horizon band by tuning fog and ambient
+            // 6. Horizon & sun lighting
             FixHorizonAndAmbient(report);
 
             // 7. Update HVW_VisualSystem references
-            UpdateVisualSystemRefs(terrain, layers, report);
+            UpdateVisualSystemRefs(terrain, layers, skyMat, report);
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
@@ -108,168 +121,229 @@ namespace HeavyVehiclesWorld.Editor
                 EditorUtility.DisplayDialog("Step 2 — Complete", report.ToString(), "OK");
         }
 
-        // ── Helpers ──────────────────────────────────────────────────────────
+        // ── MaskMap Baker (RGBA: G = AO, A = 1 - Roughness) ─────────────────
+
+        private static void BakeMaskMap(string baseName, System.Text.StringBuilder report)
+        {
+            string roughPath = FindFileWithExt(TERRAIN_DIR, $"{baseName}_rough_1k");
+            string aoPath    = FindFileWithExt(TERRAIN_DIR, $"{baseName}_ao_1k");
+            if (roughPath == null && aoPath == null) return;
+
+            var roughTex = LoadRawTexture(roughPath);
+            var aoTex    = LoadRawTexture(aoPath);
+
+            int w = roughTex != null ? roughTex.width : aoTex.width;
+            int h = roughTex != null ? roughTex.height : aoTex.height;
+
+            Color[] roughPx = roughTex != null ? roughTex.GetPixels() : null;
+            Color[] aoPx    = (aoTex != null && aoTex.width == w && aoTex.height == h) ? aoTex.GetPixels() : null;
+
+            var maskTex = new Texture2D(w, h, TextureFormat.RGBA32, false, true);
+            var outPx   = new Color[w * h];
+
+            for (int i = 0; i < outPx.Length; i++)
+            {
+                float r = roughPx != null ? roughPx[i].r : 0.85f;
+                // Convert roughness -> URP smoothness (compress glossy highlights subtly so outdoor dirt/grass doesn't look wet)
+                float smoothness = Mathf.Clamp01(1.0f - r) * 0.72f;
+                float ao = aoPx != null ? aoPx[i].g : 1.0f;
+                outPx[i] = new Color(0.0f, ao, 0.0f, smoothness);
+            }
+
+            maskTex.SetPixels(outPx);
+            maskTex.Apply(false, false);
+
+            byte[] png = maskTex.EncodeToPNG();
+            File.WriteAllBytes($"{TERRAIN_DIR}/{baseName}_mask_1k.png", png);
+            File.WriteAllBytes($"{RES_TERRAIN_DIR}/{baseName}_mask_1k.png", png);
+
+            if (roughTex != null) Object.DestroyImmediate(roughTex);
+            if (aoTex != null) Object.DestroyImmediate(aoTex);
+            Object.DestroyImmediate(maskTex);
+
+            report.AppendLine($"✅ Baked URP MaskMap: {baseName}_mask_1k.png ({w}x{h})");
+        }
+
+        private static Texture2D LoadRawTexture(string fullAssetPath)
+        {
+            if (string.IsNullOrEmpty(fullAssetPath)) return null;
+            string sysPath = Path.Combine(Application.dataPath, "..", fullAssetPath);
+            if (!File.Exists(sysPath)) return null;
+            var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false, true);
+            byte[] bytes = File.ReadAllBytes(sysPath);
+            if (!tex.LoadImage(bytes))
+            {
+                Object.DestroyImmediate(tex);
+                return null;
+            }
+            return tex;
+        }
+
+        private static string FindFileWithExt(string assetDir, string baseName)
+        {
+            foreach (var ext in new[] { ".png", ".jpg", ".jpeg" })
+            {
+                string candidate = $"{assetDir}/{baseName}{ext}";
+                string sys = Path.Combine(Application.dataPath, "..", candidate);
+                if (File.Exists(sys)) return candidate;
+            }
+            return null;
+        }
+
+        private static Texture2D LoadTexByBase(string assetDir, string baseName)
+        {
+            string found = FindFileWithExt(assetDir, baseName);
+            if (found == null) return null;
+            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(found);
+            if (tex == null)
+            {
+                AssetDatabase.ImportAsset(found, ImportAssetOptions.ForceSynchronousImport);
+                tex = AssetDatabase.LoadAssetAtPath<Texture2D>(found);
+            }
+            return tex;
+        }
 
         private static void SetTextureImportSettings()
         {
-            // Set correct import settings for each texture type
-            string[] pngs = System.IO.Directory.GetFiles(
-                Path.Combine(Application.dataPath, "..", TERRAIN_DIR), "*.png");
-
-            foreach (var fullPath in pngs)
+            string[] dirs = { TERRAIN_DIR, RES_TERRAIN_DIR, SKYBOX_DIR, RES_SKYBOX_DIR };
+            foreach (var dir in dirs)
             {
-                string assetPath = "Assets/" + fullPath.Replace(Application.dataPath + "/", "")
-                    .Replace(Application.dataPath.Replace("/", "\\") + "\\", "")
-                    .Replace("\\", "/");
+                string sysDir = Path.Combine(Application.dataPath, "..", dir);
+                if (!Directory.Exists(sysDir)) continue;
 
-                // Normalize path
-                assetPath = assetPath.Replace(Application.dataPath.TrimEnd('/').TrimEnd('\\'), "Assets");
-                if (!assetPath.StartsWith("Assets/")) assetPath = TERRAIN_DIR + "/" + Path.GetFileName(fullPath);
+                foreach (var fullPath in Directory.GetFiles(sysDir))
+                {
+                    string ext = Path.GetExtension(fullPath).ToLowerInvariant();
+                    if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".hdr" && ext != ".exr")
+                        continue;
 
-                var imp = AssetImporter.GetAtPath(assetPath) as TextureImporter;
-                if (imp == null) continue;
+                    string assetPath = dir + "/" + Path.GetFileName(fullPath);
+                    var imp = AssetImporter.GetAtPath(assetPath) as TextureImporter;
+                    if (imp == null) continue;
 
-                bool isNormal = Path.GetFileName(fullPath).Contains("_nor_");
-                imp.textureType = isNormal ? TextureImporterType.NormalMap : TextureImporterType.Default;
-                imp.sRGBTexture = !isNormal;
-                imp.mipmapEnabled = true;
-                imp.filterMode = FilterMode.Trilinear;
-                imp.anisoLevel = 4;
-                imp.wrapMode = TextureWrapMode.Repeat;
-
-                // Mobile compression
-                var androidSet = imp.GetPlatformTextureSettings("Android");
-                androidSet.overridden = true;
-                androidSet.format = isNormal
-                    ? TextureImporterFormat.ASTC_6x6
-                    : TextureImporterFormat.ASTC_4x4;
-                androidSet.maxTextureSize = 1024;
-                imp.SetPlatformTextureSettings(androidSet);
-                imp.SaveAndReimport();
+                    HVW_TextureOptimizer.ConfigureImporter(imp, assetPath);
+                    EditorUtility.SetDirty(imp);
+                    imp.SaveAndReimport();
+                }
             }
-        }
-
-        private static Texture2D LoadTex(string assetPath, bool isNormal)
-        {
-            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
-            if (tex != null) return tex;
-            // Try to import it
-            if (File.Exists(Path.Combine(Application.dataPath, "..", assetPath)))
-            {
-                AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceSynchronousImport);
-                return AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
-            }
-            return null;
         }
 
         private static Texture2D ProceduralFallback(string name)
         {
             var colors = new System.Collections.Generic.Dictionary<string, Color>
             {
-                { "grass",   new Color(0.26f, 0.50f, 0.22f) },
-                { "dirt",    new Color(0.48f, 0.35f, 0.20f) },
-                { "asphalt", new Color(0.18f, 0.18f, 0.20f) },
-                { "rock",    new Color(0.42f, 0.42f, 0.45f) }
+                { "grass",   new Color(0.24f, 0.48f, 0.18f) },
+                { "dirt",    new Color(0.45f, 0.33f, 0.20f) },
+                { "asphalt", new Color(0.18f, 0.19f, 0.21f) },
+                { "rock",    new Color(0.44f, 0.43f, 0.40f) }
             };
             var col = colors.ContainsKey(name) ? colors[name] : Color.grey;
             return HVW_VisualSystem.CreateProceduralTexture(col, 64);
         }
 
-        private static void ApplyHDRISky(System.Text.StringBuilder report)
+        private static Material ApplyHDRISky(System.Text.StringBuilder report)
         {
-            string hdrPath = $"{SKYBOX_DIR}/autumn_field_puresky_1k.hdr";
-            var hdri = AssetDatabase.LoadAssetAtPath<Texture2D>(hdrPath);
-            if (hdri == null)
-            {
-                AssetDatabase.ImportAsset(hdrPath, ImportAssetOptions.ForceSynchronousImport);
-                hdri = AssetDatabase.LoadAssetAtPath<Texture2D>(hdrPath);
-            }
+            string hdrPath = File.Exists(Path.Combine(Application.dataPath, "..", $"{SKYBOX_DIR}/kloofendal_puresky_2k.hdr"))
+                ? $"{SKYBOX_DIR}/kloofendal_puresky_2k.hdr"
+                : $"{SKYBOX_DIR}/autumn_field_puresky_1k.hdr";
 
-            if (hdri == null)
-            {
-                report.AppendLine($"⚠️  HDRI not found at {hdrPath} — procedural sky stays. Download autumn_field_puresky_1k.hdr from polyhaven.com");
-                return;
-            }
-
-            // Set HDRI import settings
             var imp = AssetImporter.GetAtPath(hdrPath) as TextureImporter;
             if (imp != null)
             {
-                imp.textureType = TextureImporterType.Default;
-                imp.textureShape = TextureImporterShape.Texture2D;
-                imp.sRGBTexture  = false;
-                imp.mipmapEnabled = true;
-                imp.filterMode   = FilterMode.Trilinear;
-                imp.anisoLevel   = 1;
+                HVW_TextureOptimizer.ConfigureImporter(imp, hdrPath);
                 imp.SaveAndReimport();
-                hdri = AssetDatabase.LoadAssetAtPath<Texture2D>(hdrPath);
             }
 
-            // Create a Skybox/Panoramic material
-            var skyShader = Shader.Find("Skybox/Panoramic");
-            if (skyShader == null) skyShader = Shader.Find("Skybox/Cubemap");
-
-            if (skyShader == null)
+            // Load as Cubemap (Skybox/Cubemap works reliably across all URP platforms without invalid panoramic keywords)
+            var cubemap = AssetDatabase.LoadAssetAtPath<Cubemap>(hdrPath);
+            if (cubemap == null)
             {
-                report.AppendLine("⚠️  Skybox/Panoramic shader not found — keeping procedural sky");
-                return;
+                AssetDatabase.ImportAsset(hdrPath, ImportAssetOptions.ForceSynchronousImport);
+                cubemap = AssetDatabase.LoadAssetAtPath<Cubemap>(hdrPath);
             }
 
-            var skyMat = new Material(skyShader) { name = "HDRISkybox_AutumnField" };
-            if (skyMat.HasProperty("_MainTex"))  skyMat.SetTexture("_MainTex", hdri);
-            if (skyMat.HasProperty("_Tex"))      skyMat.SetTexture("_Tex", hdri);
-            if (skyMat.HasProperty("_Exposure")) skyMat.SetFloat("_Exposure", 1.2f);
-            if (skyMat.HasProperty("_Rotation")) skyMat.SetFloat("_Rotation", 180f);
+            if (cubemap != null)
+            {
+                var cubeShader = Shader.Find("Skybox/Cubemap");
+                if (cubeShader != null)
+                {
+                    string matPath = $"{SKYBOX_DIR}/HDRISkybox_ClearSky.mat";
+                    var skyMat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+                    bool isNew = (skyMat == null);
+                    if (isNew) skyMat = new Material(cubeShader);
 
-            string matPath = "Assets/Textures/Skybox/HDRISkybox_AutumnField.mat";
-            AssetDatabase.CreateAsset(skyMat, matPath);
+                    skyMat.shader = cubeShader;
+                    skyMat.name   = "HDRISkybox_ClearSky";
+                    skyMat.SetTexture("_Tex", cubemap);
+                    skyMat.SetColor("_Tint", new Color(0.50f, 0.50f, 0.50f, 1.0f));
+                    skyMat.SetFloat("_Exposure", 1.10f);
+                    skyMat.SetFloat("_Rotation", 160f);
 
-            RenderSettings.skybox = skyMat;
-            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Skybox;
-            DynamicGI.UpdateEnvironment();
+                    if (isNew) AssetDatabase.CreateAsset(skyMat, matPath);
+                    else EditorUtility.SetDirty(skyMat);
 
-            report.AppendLine($"✅ HDRI sky applied: {hdrPath}");
-            report.AppendLine("✅ Ambient mode set to Skybox.");
+                    // Mirror to Resources/Skybox for runtime builds
+                    string resMatPath = $"{RES_SKYBOX_DIR}/HDRISkybox_ClearSky.mat";
+                    if (AssetDatabase.LoadAssetAtPath<Material>(resMatPath) != null)
+                        AssetDatabase.DeleteAsset(resMatPath);
+                    AssetDatabase.CopyAsset(matPath, resMatPath);
+
+                    RenderSettings.skybox = skyMat;
+                    RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Skybox;
+                    DynamicGI.UpdateEnvironment();
+
+                    report.AppendLine($"✅ HDR Cubemap sky applied: {hdrPath}");
+                    return skyMat;
+                }
+            }
+
+            report.AppendLine($"⚠️ Failed to load HDR cubemap from {hdrPath}");
+            return null;
         }
 
         private static void FixHorizonAndAmbient(System.Text.StringBuilder report)
         {
-            // Fix yellow-green horizon band: tune exponential fog
             RenderSettings.fog      = true;
             RenderSettings.fogMode  = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = new Color(0.72f, 0.78f, 0.85f);  // light cool blue-grey
-            RenderSettings.fogDensity = 0.004f;
+            RenderSettings.fogColor = new Color(0.68f, 0.78f, 0.88f);
+            RenderSettings.fogDensity = 0.0008f;
+            RenderSettings.ambientIntensity = 1.05f;
 
-            // Ambient light — softer, sky-sourced
-            RenderSettings.ambientIntensity = 1.0f;
-
-            // Sun angle: high and slightly warm, not orange/yellow
             var sun = GameObject.Find("Directional Light")?.GetComponent<Light>();
             if (sun != null)
             {
-                sun.color     = new Color(1.0f, 0.97f, 0.90f);
-                sun.intensity = 1.1f;
-                sun.transform.rotation = Quaternion.Euler(52f, -30f, 0f);
+                sun.color     = new Color(1.0f, 0.96f, 0.89f);
+                sun.intensity = 1.80f;
+                sun.transform.rotation = Quaternion.Euler(46f, -35f, 0f);
                 sun.shadows   = LightShadows.Soft;
-                report.AppendLine("✅ Sun light tuned (colour, angle, soft shadows).");
+                sun.shadowStrength = 0.82f;
+                report.AppendLine("✅ Sun light calibrated for realistic outdoor daylight.");
             }
-            report.AppendLine("✅ Fog tuned (ExponentialSquared, cool blue-grey, density 0.004).");
+            report.AppendLine("✅ Atmospheric distance fog tuned (cool sky blue, density 0.0008).");
         }
 
-        private static void UpdateVisualSystemRefs(Terrain terrain, TerrainLayer[] layers,
+        private static void UpdateVisualSystemRefs(Terrain terrain, TerrainLayer[] layers, Material skyMat,
                                                    System.Text.StringBuilder report)
         {
             var vs = Object.FindAnyObjectByType<HVW_VisualSystem>();
-            if (vs == null) { report.AppendLine("⚠️  HVW_VisualSystem not found in scene."); return; }
+            if (vs == null) { report.AppendLine("⚠️ HVW_VisualSystem not found in scene."); return; }
 
             vs.targetTerrain = terrain;
             if (layers.Length > 0) vs.grassLayer   = layers[0];
             if (layers.Length > 1) vs.dirtLayer    = layers[1];
             if (layers.Length > 2) vs.asphaltLayer = layers[2];
             if (layers.Length > 3) vs.rockLayer    = layers[3];
+            if (skyMat != null)    vs.customSkyboxMaterial = skyMat;
+
+            vs.sunAngles = new Vector3(46f, -35f, 0f);
+            vs.daylightIntensity = 1.80f;
+            vs.daylightColor = new Color(1.0f, 0.96f, 0.89f);
+
+            var sunGo = GameObject.Find("Directional Light");
+            if (sunGo != null) vs.sunLight = sunGo.GetComponent<Light>();
 
             EditorUtility.SetDirty(vs);
-            report.AppendLine("✅ HVW_VisualSystem terrain layer references updated.");
+            report.AppendLine("✅ HVW_VisualSystem terrain layer + HDR skybox references updated.");
         }
     }
 }

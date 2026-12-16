@@ -32,33 +32,33 @@ namespace HeavyVehiclesWorld.Editor
             // 2. Setup Medium Tier
             var medUrp = CreateQualityTierAsset(
                 "URP_Quality_Medium",
-                msaa: 2,
+                msaa: 1,
                 renderScale: 1.0f,
-                shadowDistance: 60f,
-                cascades: 2,
-                softShadows: true,
-                hdr: true,
-                addSSAO: false
-            );
-
-            // 3. Setup High Tier
-            var highUrp = CreateQualityTierAsset(
-                "URP_Quality_High",
-                msaa: 4,
-                renderScale: 1.0f,
-                shadowDistance: 100f,
+                shadowDistance: 95f,
                 cascades: 3,
                 softShadows: true,
                 hdr: true,
                 addSSAO: false
             );
 
-            // 4. Setup Ultra Tier (with SSAO)
+            // 3. Setup High Tier (FXAA on camera + clean Depth SSAO, msaa=1 avoids Adreno D3D11 MSAA tile artifacts)
+            var highUrp = CreateQualityTierAsset(
+                "URP_Quality_High",
+                msaa: 1,
+                renderScale: 1.0f,
+                shadowDistance: 135f,
+                cascades: 4,
+                softShadows: true,
+                hdr: true,
+                addSSAO: true
+            );
+
+            // 4. Setup Ultra Tier
             var ultraUrp = CreateQualityTierAsset(
                 "URP_Quality_Ultra",
-                msaa: 4,
-                renderScale: 1.15f,
-                shadowDistance: 120f,
+                msaa: 1,
+                renderScale: 1.0f,
+                shadowDistance: 165f,
                 cascades: 4,
                 softShadows: true,
                 hdr: true,
@@ -135,6 +135,13 @@ namespace HeavyVehiclesWorld.Editor
             SetSerializedProperty(so, "m_ShadowDistance", shadowDistance);
             SetSerializedProperty(so, "m_ShadowCascadeCount", cascades);
             SetSerializedProperty(so, "m_SoftShadowsSupported", softShadows ? 1 : 0);
+            SetSerializedProperty(so, "m_MainLightShadowmapResolution", 2048);
+            SetSerializedProperty(so, "m_AdditionalLightsRenderingMode", 1);
+            SetSerializedProperty(so, "m_AdditionalLightShadowsSupported", true);
+            SetSerializedProperty(so, "m_RequireDepthTexture", addSSAO);
+            SetSerializedProperty(so, "m_SupportsTerrainHoles", false);
+            SetSerializedProperty(so, "m_ShadowDepthBias", 1.15f);
+            SetSerializedProperty(so, "m_ShadowNormalBias", 1.15f);
             so.ApplyModifiedProperties();
 
             urpAsset.supportsHDR = hdr;
@@ -155,20 +162,19 @@ namespace HeavyVehiclesWorld.Editor
                 var ssaoType = typeof(UniversalRendererData).Assembly.GetType("UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion");
                 if (ssaoType != null)
                 {
-                    // Check if already present
-                    bool alreadyExists = false;
+                    ScriptableRendererFeature ssaoInstance = null;
                     foreach (var rf in rendererData.rendererFeatures)
                     {
                         if (rf != null && rf.GetType() == ssaoType)
                         {
-                            alreadyExists = true;
+                            ssaoInstance = rf;
                             break;
                         }
                     }
 
-                    if (!alreadyExists)
+                    if (ssaoInstance == null)
                     {
-                        var ssaoInstance = ScriptableObject.CreateInstance(ssaoType) as ScriptableRendererFeature;
+                        ssaoInstance = ScriptableObject.CreateInstance(ssaoType) as ScriptableRendererFeature;
                         if (ssaoInstance != null)
                         {
                             ssaoInstance.name = "ScreenSpaceAmbientOcclusion";
@@ -183,8 +189,28 @@ namespace HeavyVehiclesWorld.Editor
                                 featuresProp.GetArrayElementAtIndex(idx).objectReferenceValue = ssaoInstance;
                                 so.ApplyModifiedProperties();
                             }
-                            Debug.Log("[HVW_QualityTierSetup] Added SSAO Feature to Ultra Renderer.");
+                            Debug.Log($"[HVW_QualityTierSetup] Added SSAO Feature to {rendererData.name}.");
                         }
+                    }
+
+                    if (ssaoInstance != null)
+                    {
+                        ssaoInstance.SetActive(true);
+                        var ssaoSo = new SerializedObject(ssaoInstance);
+                        var settingsProp = ssaoSo.FindProperty("m_Settings");
+                        if (settingsProp != null)
+                        {
+                            SetRelative(settingsProp, "Intensity", 0.90f);
+                            SetRelative(settingsProp, "DirectLightingStrength", 0.15f);
+                            SetRelative(settingsProp, "Radius", 0.42f);
+                            SetRelative(settingsProp, "Falloff", 100f);
+                            SetRelative(settingsProp, "Samples", 1);
+                            SetRelative(settingsProp, "Source", 0);        // Depth (avoids DepthNormals MSAA/Terrain artifacts)
+                            SetRelative(settingsProp, "AfterOpaque", true); // Safe composite after opaque pass
+                            SetRelative(settingsProp, "Downsample", false);
+                        }
+                        ssaoSo.ApplyModifiedProperties();
+                        EditorUtility.SetDirty(ssaoInstance);
                     }
                 }
             }
@@ -192,6 +218,15 @@ namespace HeavyVehiclesWorld.Editor
             {
                 Debug.LogWarning($"[HVW_QualityTierSetup] SSAO configuration notice: {ex.Message}");
             }
+        }
+
+        private static void SetRelative(SerializedProperty parent, string relName, object val)
+        {
+            var p = parent.FindPropertyRelative(relName);
+            if (p == null) return;
+            if (val is bool b) p.boolValue = b;
+            else if (val is int i) p.intValue = i;
+            else if (val is float f) p.floatValue = f;
         }
 
         private static void SetSerializedProperty(SerializedObject so, string propName, object val)
@@ -208,10 +243,11 @@ namespace HeavyVehiclesWorld.Editor
         private static void CopyAssetToResources(UniversalRenderPipelineAsset asset, string resourceName)
         {
             string dest = $"Assets/Resources/Settings/{resourceName}.asset";
-            if (AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(dest) == null)
+            if (AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(dest) != null)
             {
-                AssetDatabase.CopyAsset(AssetDatabase.GetAssetPath(asset), dest);
+                AssetDatabase.DeleteAsset(dest);
             }
+            AssetDatabase.CopyAsset(AssetDatabase.GetAssetPath(asset), dest);
         }
 
         private static void AssignPipelineToQualityLevel(int level, UniversalRenderPipelineAsset asset)

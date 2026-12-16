@@ -25,21 +25,37 @@ namespace HeavyVehiclesWorld.Editor
             }
         }
 
-        // ── COMBINED: Step 1 + Step 2 + save scene ──────────────────────────
+        // ── COMBINED: QualityTiers + Step 1 + Step 2 + save scene ──────────
         [MenuItem("HeavyVehiclesWorld/Batch - Apply All Steps (1+2)")]
         public static void ApplyAllSteps()
         {
-            Debug.Log("[HVW_Batch] ===== Starting Step 1 + Step 2 combined apply =====");
+            Debug.Log("[HVW_Batch] ===== Starting Quality Tiers + Step 1 + Step 2 =====");
 
             EnsureMainSceneOpen();
 
-            // Step 1 — Vehicle model import
+            // Quality Tiers (SSAO on High/Ultra + Shadow cascades)
+            try { HVW_QualityTierSetup.SetupAllQualityTiers(); Debug.Log("[HVW_Batch] Quality Tiers complete."); }
+            catch (System.Exception e) { Debug.LogWarning($"[HVW_Batch] Quality Tiers error (non-fatal): {e.Message}"); }
+
+            // Step 1 — Vehicle & Environment model baking
             try { HVW_ModelImportHelper.ImportVehicleModels(); Debug.Log("[HVW_Batch] Step 1 complete."); }
             catch (System.Exception e) { Debug.LogWarning($"[HVW_Batch] Step 1 error (non-fatal): {e.Message}"); }
 
-            // Step 2 — Terrain textures + HDRI sky
+            // Step 2 — Terrain textures + HDRI sky + scene refs
             try { HVW_TerrainTextureImporter.ApplyTerrainTexturesAndSky(); Debug.Log("[HVW_Batch] Step 2 complete."); }
             catch (System.Exception e) { Debug.LogWarning($"[HVW_Batch] Step 2 error (non-fatal): {e.Message}"); }
+
+            // Also run VisualSystem terrain sculpt + alphamap bake into MainWorld_TerrainData asset
+            try
+            {
+                var vs = Object.FindAnyObjectByType<HVW_VisualSystem>();
+                if (vs != null)
+                {
+                    vs.ConfigureTerrainSystem();
+                    EditorUtility.SetDirty(vs.targetTerrain.terrainData);
+                }
+            }
+            catch (System.Exception e) { Debug.LogWarning($"[HVW_Batch] VisualSystem scene bake error: {e.Message}"); }
 
             // Save scene and project
             var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
@@ -111,6 +127,13 @@ namespace HeavyVehiclesWorld.Editor
             Debug.Log(report.summary.result == BuildResult.Succeeded
                 ? $"[HVW_Batch] Android APK SUCCEEDED: {apkPath}  ({report.summary.totalSize / 1024 / 1024}MB)"
                 : $"[HVW_Batch] Android APK FAILED: {report.summary.result}");
+        }
+
+        // ── APPLY ALL STEPS + BUILD WINDOWS ──────────────────────────────────
+        public static void ApplyAndBuildWindows()
+        {
+            ApplyAllSteps();
+            BuildWindows();
         }
 
         // ── FULL PIPELINE: apply + Windows + Android ─────────────────────────

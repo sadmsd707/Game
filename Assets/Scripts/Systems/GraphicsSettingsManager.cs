@@ -106,32 +106,32 @@ namespace HeavyVehiclesWorld.Systems
                 case QualityLevel.Medium:
                     QualitySettings.anisotropicFiltering = AnisotropicFiltering.Enable;
                     QualitySettings.shadows          = UnityEngine.ShadowQuality.All;
-                    QualitySettings.shadowDistance   = 60f;
+                    QualitySettings.shadowDistance   = 95f;
                     SetPostProcessing(bloom: true, motionBlur: false, dof: false);
-                    SetBloomIntensity(0.15f);
+                    SetBloomIntensity(0.16f);
                     break;
 
                 case QualityLevel.High:
                     QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
                     QualitySettings.shadows          = UnityEngine.ShadowQuality.All;
-                    QualitySettings.shadowDistance   = 100f;
+                    QualitySettings.shadowDistance   = 130f;
                     SetPostProcessing(bloom: true, motionBlur: false, dof: false);
-                    SetBloomIntensity(0.20f);
+                    SetBloomIntensity(0.18f);
                     break;
 
                 case QualityLevel.Ultra:
                     QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
                     QualitySettings.shadows          = UnityEngine.ShadowQuality.All;
-                    QualitySettings.shadowDistance   = 120f;
-                    SetPostProcessing(bloom: true, motionBlur: false, dof: true);
-                    SetBloomIntensity(0.25f);
+                    QualitySettings.shadowDistance   = 160f;
+                    SetPostProcessing(bloom: true, motionBlur: false, dof: false);
+                    SetBloomIntensity(0.20f);
                     break;
             }
 
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = new Color(0.70f, 0.78f, 0.86f);
-            RenderSettings.fogDensity = 0.0015f;
+            RenderSettings.fogColor = new Color(0.68f, 0.78f, 0.88f);
+            RenderSettings.fogDensity = 0.0008f;
 
             SaveSettings();
         }

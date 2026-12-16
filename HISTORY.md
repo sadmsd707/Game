@@ -1965,3 +1965,28 @@ if (targetRb != null && h.collider.attachedRigidbody == targetRb) continue;
 - Pushed all 18 captured screenshots directly to GitHub repository `sadmsd707/Game`.
 
 ---
+
+### Change #51 | 2026-12-17 | Realistic Graphics Overhaul — Real 3D Vehicles, CC0 PBR Terrain, HDRI Sky & Smooth Sculpted Valley
+
+**Files changed:**
+- `Packages/manifest.json` & `Packages/packages-lock.json` (MODIFIED — added `com.unity.cloud.gltfast` `6.21.0`)
+- `Assets/Editor/HVW_ModelImportHelper.cs` (MODIFIED — bakes all 6 vehicle `.glb` models oriented `+Z` forward & 11 environment `.glb`/`.gltf` props into native URP `.prefab`/`.mat` assets under `Assets/Resources/`, merging tree canopies into GPU-instanced `UInt32` meshes)
+- `Assets/Editor/HVW_TerrainTextureImporter.cs` (MODIFIED — bakes URP `MaskMap` PNGs (`G=AO, A=smoothness`), creates `HDRISkybox_ClearSky.mat` cubemap from `kloofendal_puresky_2k.hdr`, removes hazy fog mismatch)
+- `Assets/Editor/HVW_TextureOptimizer.cs` (MODIFIED — adds linear HDR cubemap, `_nor` normal map, and linear `_rough`/`_ao`/`_mask` rules; Android ASTC overrides preserved)
+- `Assets/Editor/HVW_QualityTierSetup.cs` & `Assets/Settings/URP_Quality_*.asset` (MODIFIED — tuned SSAO (`AfterOpaque=true`, Depth source) on High & Ultra, shadow cascades & distances, `MSAA=1` with camera FXAA)
+- `Assets/Editor/HVW_BatchAutomation.cs` (MODIFIED — unified `ApplyAllSteps`, added `ApplyAndBuildWindows`)
+- `Assets/Scripts/Systems/HVW_VisualSystem.cs` (MODIFIED — fixed `[DefaultExecutionOrder(-1100)]` + `Destroy(this)` lifecycle, smooth $L^4$ valley rim hills, `512x512` slope/Perlin-blended alphamaps, GPU-instanced hillside Oak & Birch forests)
+- `Assets/Scripts/Systems/HVW_WorldInitializer.cs` (MODIFIED — removed flat `Zone_*` primitive cubes, added UV-tiled asphalt roads with dashed lane markings, grounded real 3D trees/barriers/barrels/crates/boulders/shrubs/tyres, fixed `HVW_ModelLoader` & `HVW_StartupScreenshot` wiring)
+- `Assets/Scripts/Systems/HVW_ModelLoader.cs` (MODIFIED — instant pre-frame-1 loading into `modelSlot`, unrotated local AABB scaling so non-90° vehicles stay true scale, wheel ground-plane alignment, glTF shader preservation)
+- `Assets/Scripts/Systems/HVW_PostProcessing.cs`, `GraphicsSettingsManager.cs`, `HVW_VehicleLights.cs`, `HVW_PhotoCamera.cs`, `HVW_StartupScreenshot.cs`, `Assets/Scripts/World/DayNightCycle.cs`, `Assets/Scripts/Vehicles/CropField.cs`, `VehicleModelSlot.cs` (MODIFIED — unified Global Volume ACES grading, afternoon daylight start, tufted wheat mesh, bounds-aware vehicle-facing orbit camera, `Step4_World_Overview.png`)
+- `Assets/Textures/Skybox/kloofendal_puresky_2k.hdr`, `HDRISkybox_ClearSky.mat`, `Assets/Textures/Terrain/*`, `Assets/Resources/Terrain/*`, `Assets/Models/Vehicles/*`, `Assets/Models/Environment/*`, `Assets/Resources/Vehicles/*`, `Assets/Resources/Environment/*` (NEW/UPDATED)
+- `Assets/Scenes/MainWorld.unity` & `Assets/Terrain/*` (UPDATED — sculpted terrain, MaskMap TerrainLayers, HDRI skybox refs)
+- `Builds/Windows/HeavyVehiclesWorld.exe` & `Builds/Android/HeavyVehiclesWorld_v1.37-b7.apk` (REBUILT — `101,258,370` bytes signed APK)
+- `Builds/Screenshots/Step4_*.png` (UPDATED — 19 verified screenshots including `Step4_World_Overview.png`)
+
+**What changed:**
+- Diagnosed and resolved why placeholder boxes, flat zone cubes, dead grass, and neon horizon appeared: missing `glTFast` package, runtime destruction of `WorldInitializer` by duplicate `HVW_VisualSystem`, invalid panoramic skybox keywords + `DayNightCycle` `timeOfDay = 6` white gradients, and flat terrain cubes hiding PBR ground maps.
+- Installed CC0 / MIT realistic 3D models (`SUV`, `8x4 Tipper Truck`, `Agri Tractor`, `JCB Backhoe`, `Tracked Excavator`, `Combine Harvester`), AmbientCG `Grass004`, Poly Haven `asphalt_02` / `brown_mud_02` / `rock_ground_02` / `kloofendal_48d_partly_cloudy_puresky`, Innerscene Oak & Birch trees, and Poly Haven 3D props.
+- Verified `[ModelLoader] Done — 6 real models, 0 placeholders` in runtime `Player.log`, visually inspected all updated `Step4_*.png` shots + `Step4_World_Overview.png`, and rebuilt signed Android ARM64 APK (`v1.37-b7`).
+
+---

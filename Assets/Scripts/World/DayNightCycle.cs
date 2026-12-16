@@ -20,8 +20,8 @@ namespace HeavyVehiclesWorld.World
 
         // ── Time settings ─────────────────────────────────────────────────
         [Header("Time")]
-        [Range(0f, 24f)] public float timeOfDay = 6f;         // 6 = sunrise
-        public float dayDurationSeconds = 600f;                 // 10 real minutes = 1 game day
+        [Range(0f, 24f)] public float timeOfDay = 13.5f;      // 13:30 bright natural afternoon daylight
+        public float dayDurationSeconds = 1200f;                // slow natural cycle; don't darken shots during intro
 
         // ── Events ────────────────────────────────────────────────────────
         [Header("Events")]
@@ -40,6 +40,18 @@ namespace HeavyVehiclesWorld.World
         private const float SunsetHour  = 18f;
 
         // ── Lifecycle ─────────────────────────────────────────────────────
+        private void Awake()
+        {
+            if (sun == null)
+            {
+                var lightGo = GameObject.Find("Directional Light");
+                if (lightGo != null) sun = lightGo.GetComponent<Light>();
+            }
+            // Start in clear afternoon daylight even if scene YAML held early sunrise
+            if (Mathf.Approximately(timeOfDay, 6f))
+                timeOfDay = 13.5f;
+        }
+
         private void Update()
         {
             AdvanceTime();
@@ -51,33 +63,44 @@ namespace HeavyVehiclesWorld.World
         // ── Private helpers ───────────────────────────────────────────────
         private void AdvanceTime()
         {
-            float increment = (24f / dayDurationSeconds) * Time.deltaTime;
+            float increment = (24f / Mathf.Max(60f, dayDurationSeconds)) * Time.deltaTime;
             timeOfDay = (timeOfDay + increment) % 24f;
         }
 
         private void RotateSun()
         {
             if (sun == null) return;
-            // Map 0-24 h → 0-360°; midday (12 h) = directly overhead (pitch 90°)
+            // Smooth afternoon-to-dusk sun elevation, clamped to tasteful daylight angle above 28° during daytime
             float pitch = (timeOfDay / 24f) * 360f - 90f;
-            sun.transform.rotation = Quaternion.Euler(pitch, 170f, 0f);
+            pitch = Mathf.Clamp(pitch, 32f, 148f);
+            sun.transform.rotation = Quaternion.Euler(pitch, -38f, 0f);
 
-            // Fade sun intensity: full between sunrise and sunset, zero at night
-            float t = Mathf.InverseLerp(SunriseHour - 1f, SunriseHour + 1f, timeOfDay)
-                    * Mathf.InverseLerp(SunsetHour  + 1f, SunsetHour  - 1f, timeOfDay);
-            sun.intensity = Mathf.Lerp(0f, 1.2f, t);
+            float t = Mathf.InverseLerp(SunriseHour - 1f, SunriseHour + 1.5f, timeOfDay)
+                    * Mathf.InverseLerp(SunsetHour  + 1f, SunsetHour  - 1.5f, timeOfDay);
+            sun.intensity = Mathf.Lerp(0.35f, 1.85f, t);
         }
 
-        /// <summary>Lerps sky colour and ambient light through the gradient based on time of day.</summary>
+        /// <summary>Lerps sky colour and ambient light only when designer configured custom gradients (never overwrite with blank white).</summary>
         private void UpdateSkyAndAmbient()
         {
+            if (!HasCustomGradient(skyColorGradient) && !HasCustomGradient(ambientColorGradient))
+                return;
+
             float t = timeOfDay / 24f;
 
-            if (skyColorGradient != null)
+            if (HasCustomGradient(skyColorGradient))
                 RenderSettings.fogColor = skyColorGradient.Evaluate(t);
 
-            if (ambientColorGradient != null)
+            if (HasCustomGradient(ambientColorGradient))
                 RenderSettings.ambientLight = ambientColorGradient.Evaluate(t);
+        }
+
+        private static bool HasCustomGradient(Gradient g)
+        {
+            if (g == null || g.colorKeys == null || g.colorKeys.Length < 2) return false;
+            if (g.colorKeys.Length == 2 && g.colorKeys[0].color == Color.white && g.colorKeys[1].color == Color.white)
+                return false;
+            return true;
         }
 
         private void CheckDawnDusk()

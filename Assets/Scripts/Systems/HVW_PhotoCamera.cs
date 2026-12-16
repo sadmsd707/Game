@@ -48,8 +48,29 @@ namespace HeavyVehiclesWorld.Systems
         {
             _target   = target;
             _isActive = true;
-            _cam.enabled = true;
+            if (_cam != null) _cam.enabled = true;
+            AutoFitRadius(target);
             ApplyOrbit();
+        }
+
+        private void AutoFitRadius(Transform target)
+        {
+            if (target == null) return;
+            var renderers = target.GetComponentsInChildren<Renderer>();
+            var activeRends = new System.Collections.Generic.List<Renderer>();
+            foreach (var r in renderers)
+            {
+                if (r != null && r.enabled && r.gameObject.activeInHierarchy && !(r is ParticleSystemRenderer))
+                    activeRends.Add(r);
+            }
+            if (activeRends.Count == 0) return;
+
+            Bounds b = activeRends[0].bounds;
+            for (int i = 1; i < activeRends.Count; i++) b.Encapsulate(activeRends[i].bounds);
+
+            float footprint = Mathf.Max(b.size.x, b.size.z, b.size.y * 1.35f);
+            orbitRadius = Mathf.Clamp(footprint * 1.25f, 5.6f, 12.5f);
+            lookHeightOffset = Mathf.Clamp((b.center.y - target.position.y) + 0.15f, 0.5f, 2.2f);
         }
 
         public void Deactivate()
@@ -157,12 +178,14 @@ namespace HeavyVehiclesWorld.Systems
             if (_target == null) return;
             float azRad = orbitAzimuth   * Mathf.Deg2Rad;
             float elRad = orbitElevation * Mathf.Deg2Rad;
-            Vector3 offset = new Vector3(
+            Vector3 localOffset = new Vector3(
                 Mathf.Sin(azRad) * Mathf.Cos(elRad),
                 Mathf.Sin(elRad),
                 Mathf.Cos(azRad) * Mathf.Cos(elRad)) * orbitRadius;
+            // Align orbit azimuth relative to target vehicle's facing direction so 38° is always front 3/4
+            Vector3 worldOffset = Quaternion.Euler(0f, _target.eulerAngles.y, 0f) * localOffset;
             Vector3 lookAt     = _target.position + Vector3.up * lookHeightOffset;
-            transform.position = lookAt + offset;
+            transform.position = lookAt + worldOffset;
             transform.LookAt(lookAt);
         }
     }

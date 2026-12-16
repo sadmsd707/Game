@@ -12,6 +12,7 @@ namespace HeavyVehiclesWorld.Systems
     /// TerrainLayer configuration with slots for textures, grass detail, and Terrain Tree system.
     /// </summary>
     [ExecuteAlways]
+    [DefaultExecutionOrder(-1100)]
     public class HVW_VisualSystem : MonoBehaviour
     {
         public static HVW_VisualSystem Instance { get; private set; }
@@ -56,7 +57,8 @@ namespace HeavyVehiclesWorld.Systems
         {
             if (Instance != null && Instance != this)
             {
-                Destroy(gameObject);
+                // Destroy only the duplicate component so host GameObjects like WorldInitializer stay alive
+                Destroy(this);
                 return;
             }
             Instance = this;
@@ -94,18 +96,24 @@ namespace HeavyVehiclesWorld.Systems
                 sunLight.intensity = daylightIntensity;
                 sunLight.transform.rotation = Quaternion.Euler(sunAngles);
 
-                // Calibrated Soft Shadows
+                // Calibrated Soft Shadows (avoid deprecated built-in shadowResolution call in URP)
                 sunLight.shadows = LightShadows.Soft;
-                sunLight.shadowResolution = LightShadowResolution.High;
-                sunLight.shadowStrength = 0.78f;
-                sunLight.shadowBias = 0.05f;
-                sunLight.shadowNormalBias = 0.4f;
+                sunLight.shadowStrength = 0.82f;
+                sunLight.shadowBias = 0.04f;
+                sunLight.shadowNormalBias = 0.35f;
             }
 
-            // Skybox setup: custom material -> HDRI panorama -> calibrated procedural sky
+            // Skybox setup: custom material -> Resources/Skybox -> HDRI panorama -> calibrated procedural sky
+            if (customSkyboxMaterial == null)
+            {
+                customSkyboxMaterial = Resources.Load<Material>("Skybox/HDRISkybox_ClearSky");
+            }
+
+            bool hasRealSkybox = false;
             if (customSkyboxMaterial != null && customSkyboxMaterial.shader != null && customSkyboxMaterial.shader.isSupported)
             {
                 RenderSettings.skybox = customSkyboxMaterial;
+                hasRealSkybox = true;
             }
             else if (hdriPanoramicTexture != null)
             {
@@ -114,8 +122,9 @@ namespace HeavyVehiclesWorld.Systems
                 {
                     var panoMat = new Material(panoShader);
                     panoMat.SetTexture("_MainTex", hdriPanoramicTexture);
-                    panoMat.SetFloat("_Exposure", 1.0f);
+                    panoMat.SetFloat("_Exposure", 1.05f);
                     RenderSettings.skybox = panoMat;
+                    hasRealSkybox = true;
                 }
             }
             else
@@ -124,11 +133,11 @@ namespace HeavyVehiclesWorld.Systems
                 if (proceduralSkyShader != null)
                 {
                     var skyMat = new Material(proceduralSkyShader);
-                    skyMat.SetFloat("_SunSize", 0.04f);
-                    skyMat.SetFloat("_AtmosphereThickness", 1.0f);
-                    skyMat.SetColor("_SkyTint", new Color(0.42f, 0.65f, 0.90f));
-                    skyMat.SetColor("_GroundColor", new Color(0.68f, 0.72f, 0.78f));
-                    skyMat.SetFloat("_Exposure", 1.0f);
+                    skyMat.SetFloat("_SunSize", 0.03f);
+                    skyMat.SetFloat("_AtmosphereThickness", 0.9f);
+                    skyMat.SetColor("_SkyTint", new Color(0.38f, 0.62f, 0.92f));
+                    skyMat.SetColor("_GroundColor", new Color(0.55f, 0.60f, 0.68f));
+                    skyMat.SetFloat("_Exposure", 1.05f);
                     RenderSettings.skybox = skyMat;
                 }
             }
@@ -147,16 +156,24 @@ namespace HeavyVehiclesWorld.Systems
                 }
             }
 
-            // Balanced Trilight Ambient (Natural Daylight without yellow horizon tint)
-            RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor     = new Color(0.55f, 0.65f, 0.78f);
-            RenderSettings.ambientEquatorColor = new Color(0.45f, 0.50f, 0.56f);
-            RenderSettings.ambientGroundColor  = new Color(0.30f, 0.32f, 0.35f);
+            if (hasRealSkybox)
+            {
+                RenderSettings.ambientMode = AmbientMode.Skybox;
+                RenderSettings.ambientIntensity = 1.05f;
+                if (Application.isPlaying) DynamicGI.UpdateEnvironment();
+            }
+            else
+            {
+                RenderSettings.ambientMode = AmbientMode.Trilight;
+                RenderSettings.ambientSkyColor     = new Color(0.56f, 0.67f, 0.80f);
+                RenderSettings.ambientEquatorColor = new Color(0.46f, 0.51f, 0.57f);
+                RenderSettings.ambientGroundColor  = new Color(0.30f, 0.32f, 0.34f);
+            }
 
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = new Color(0.70f, 0.78f, 0.86f);
-            RenderSettings.fogDensity = 0.0015f;
+            RenderSettings.fogColor = new Color(0.68f, 0.78f, 0.88f);
+            RenderSettings.fogDensity = 0.0008f;
         }
 
         // ══════════════════════════════════════════════════════════════════════
@@ -417,103 +434,111 @@ namespace HeavyVehiclesWorld.Systems
             if (targetTerrain != null && targetTerrain.terrainData != null)
             {
                 var td = targetTerrain.terrainData;
-                td.terrainLayers = new TerrainLayer[]
+                // Check TerrainLayers
+                var layers = new TerrainLayer[]
                 {
                     grassLayer,
                     dirtLayer,
                     asphaltLayer,
                     rockLayer
                 };
+                td.terrainLayers = layers;
 
-                // Paint Terrain Alphamaps across road, construction, quarry, and landscape
+                // Sculpt surrounding valley hills cleanly around flat 280x280m central plateau
+                SculptTerrainHeightmap(td);
+
+                // Paint 512x512 organically feathered Terrain Alphamaps across zones & mountain slopes
                 PaintTerrainAlphamaps(td);
 
-                // Configure Terrain Tree Prototypes and Instances
-                if (treePrototypePrefab == null)
-                {
-                    treePrototypePrefab = CreateProceduralTreePrefab();
-                }
-                var treeProto = new TreePrototype { prefab = treePrototypePrefab };
-                td.treePrototypes = new TreePrototype[] { treeProto };
-                PopulateTerrainTrees(targetTerrain);
+                // Clear legacy TerrainData treePrototypes (avoids Nature/Soft Occlusion shader warning & shadow loss);
+                // trees are placed as real GPU-instanced URP Oak/Birch prefabs below and in BuildWorldProps.
+                td.treeInstances = new TreeInstance[0];
+                td.treePrototypes = new TreePrototype[0];
+                if (Application.isPlaying)
+                    PopulateHillsideTrees(targetTerrain);
 
                 // Configure Terrain Detail Grass Prototypes and Layers
                 if (grassDetailTexture == null)
                 {
-                    grassDetailTexture = CreateProceduralGrassBladeTexture();
+                    grassDetailTexture = Resources.Load<Texture2D>("Environment/GrassBlade_Billboard") ?? CreateProceduralGrassBladeTexture();
                 }
                 var detailProto = new DetailPrototype
                 {
                     prototypeTexture = grassDetailTexture,
                     renderMode = DetailRenderMode.GrassBillboard,
-                    minWidth = 0.8f,
+                    minWidth = 0.7f,
                     maxWidth = 1.4f,
-                    minHeight = 0.8f,
-                    maxHeight = 1.5f,
-                    healthyColor = new Color(0.35f, 0.70f, 0.25f),
-                    dryColor = new Color(0.65f, 0.60f, 0.28f)
+                    minHeight = 0.45f,
+                    maxHeight = 1.05f,
+                    healthyColor = new Color(0.28f, 0.54f, 0.16f),
+                    dryColor = new Color(0.55f, 0.54f, 0.22f)
                 };
                 td.detailPrototypes = new DetailPrototype[] { detailProto };
                 PopulateGrassDetails(td);
 
                 targetTerrain.drawTreesAndFoliage = true;
                 targetTerrain.treeDistance = 600f;
-                targetTerrain.treeBillboardDistance = 150f;
-                targetTerrain.detailObjectDistance = 90f;
-                targetTerrain.detailObjectDensity = 0.8f;
+                targetTerrain.treeBillboardDistance = 180f;
+                targetTerrain.detailObjectDistance = 110f;
+                targetTerrain.detailObjectDensity = 0.85f;
             }
+        }
+
+        private static bool IsValidTerrainTreePrefab(GameObject prefab)
+        {
+            if (prefab == null) return false;
+            // Scene instances created procedurally cause "couldn't be instanced" warnings if inactive/multi-mesh without asset prefab
+            if (prefab.scene.IsValid()) return false;
+            return prefab.GetComponentInChildren<MeshFilter>() != null && prefab.GetComponentInChildren<MeshRenderer>() != null;
         }
 
         // ══════════════════════════════════════════════════════════════════════
         // Step 2 — Runtime PBR terrain texture loader
-        // Looks for textures in Resources/Terrain/<name>_diff|nor|rough
+        // Looks for textures in Resources/Terrain/<name>_diff|nor|mask
         // so the APK can ship real PBR textures without streaming assets.
         // ══════════════════════════════════════════════════════════════════════
         private bool TryLoadRealTerrainTextures()
         {
-            // Map: (resourceBaseName, TerrainLayer ref, tileSize, smoothness, metallic)
             var defs = new[]
             {
-                new { res="Terrain/grass",   tile=new Vector2(8f,8f),   smooth=0.15f, metal=0.00f, layerRef=(System.Action<TerrainLayer>)(l => grassLayer   = l) },
-                new { res="Terrain/dirt",    tile=new Vector2(6f,6f),   smooth=0.10f, metal=0.00f, layerRef=(System.Action<TerrainLayer>)(l => dirtLayer    = l) },
-                new { res="Terrain/asphalt", tile=new Vector2(10f,10f), smooth=0.30f, metal=0.05f, layerRef=(System.Action<TerrainLayer>)(l => asphaltLayer = l) },
+                new { res="Terrain/grass",   tile=new Vector2(10f,10f), smooth=0.14f, metal=0.00f, layerRef=(System.Action<TerrainLayer>)(l => grassLayer   = l) },
+                new { res="Terrain/dirt",    tile=new Vector2(8f,8f),   smooth=0.10f, metal=0.00f, layerRef=(System.Action<TerrainLayer>)(l => dirtLayer    = l) },
+                new { res="Terrain/asphalt", tile=new Vector2(8f,8f),   smooth=0.22f, metal=0.02f, layerRef=(System.Action<TerrainLayer>)(l => asphaltLayer = l) },
                 new { res="Terrain/rock",    tile=new Vector2(12f,12f), smooth=0.12f, metal=0.02f, layerRef=(System.Action<TerrainLayer>)(l => rockLayer    = l) },
             };
 
             bool anyLoaded = false;
             foreach (var d in defs)
             {
-                // Resources.Load looks in Assets/Resources/<path>
-                var diff  = Resources.Load<Texture2D>($"{d.res}_diff_1k");
-                if (diff == null) continue; // Not found — keep procedural for this layer
+                var diff = Resources.Load<Texture2D>($"{d.res}_diff_1k");
+                if (diff == null) continue;
 
+                var mask = Resources.Load<Texture2D>($"{d.res}_mask_1k");
                 var layer = new TerrainLayer
                 {
-                    name        = $"Layer_{System.IO.Path.GetFileName(d.res)}_PBR",
-                    tileSize    = d.tile,
-                    smoothness  = d.smooth,
-                    metallic    = d.metal,
+                    name           = $"Layer_{System.IO.Path.GetFileName(d.res)}_PBR",
+                    tileSize       = d.tile,
+                    smoothness     = mask != null ? 1.0f : d.smooth,
+                    metallic       = d.metal,
                     diffuseTexture = diff
                 };
 
-                var nor   = Resources.Load<Texture2D>($"{d.res}_nor_1k");
-                var rough = Resources.Load<Texture2D>($"{d.res}_rough_1k");
-                if (nor   != null) layer.normalMapTexture = nor;
-                if (rough != null) layer.maskMapTexture   = rough;
+                var nor = Resources.Load<Texture2D>($"{d.res}_nor_1k");
+                if (nor  != null) layer.normalMapTexture = nor;
+                if (mask != null) layer.maskMapTexture   = mask;
 
                 d.layerRef(layer);
                 anyLoaded = true;
             }
 
-            // Apply layers to terrain if any real textures were found
             if (anyLoaded && targetTerrain != null && targetTerrain.terrainData != null)
             {
                 var layers = new TerrainLayer[]
                 {
-                    grassLayer   ?? FallbackLayer("grass",   new Color(0.26f,0.50f,0.22f), new Vector2(8f,8f)),
-                    dirtLayer    ?? FallbackLayer("dirt",    new Color(0.48f,0.35f,0.20f), new Vector2(6f,6f)),
-                    asphaltLayer ?? FallbackLayer("asphalt", new Color(0.18f,0.18f,0.20f), new Vector2(10f,10f)),
-                    rockLayer    ?? FallbackLayer("rock",    new Color(0.42f,0.42f,0.45f), new Vector2(12f,12f)),
+                    grassLayer   ?? FallbackLayer("grass",   new Color(0.24f,0.48f,0.18f), new Vector2(10f,10f)),
+                    dirtLayer    ?? FallbackLayer("dirt",    new Color(0.45f,0.33f,0.20f), new Vector2(8f,8f)),
+                    asphaltLayer ?? FallbackLayer("asphalt", new Color(0.18f,0.19f,0.21f), new Vector2(8f,8f)),
+                    rockLayer    ?? FallbackLayer("rock",    new Color(0.44f,0.43f,0.40f), new Vector2(12f,12f)),
                 };
                 targetTerrain.terrainData.terrainLayers = layers;
             }
@@ -532,10 +557,98 @@ namespace HeavyVehiclesWorld.Systems
             };
         }
 
+        public void SculptTerrainHeightmap(TerrainData td)
+        {
+            if (td == null) return;
+            if (td.heightmapResolution < 257)
+            {
+                Vector3 prevSize = td.size;
+                td.heightmapResolution = 257;
+                td.size = prevSize;
+            }
+
+            int hRes = td.heightmapResolution;
+            float[,] heights = new float[hRes, hRes];
+            float w = td.size.x;
+            float l = td.size.z;
+            float maxH = Mathf.Max(1f, td.size.y);
+
+            for (int z = 0; z < hRes; z++)
+            {
+                for (int x = 0; x < hRes; x++)
+                {
+                    float wx = ((float)x / (hRes - 1)) * w - w * 0.5f;
+                    float wz = ((float)z / (hRes - 1)) * l - l * 0.5f;
+
+                    // Smooth L4 superellipse around central 280x280m basin so corner ridges have zero sharp crease
+                    float rx = Mathf.Abs(wx) / 142f;
+                    float rz = Mathf.Abs(wz) / 145f;
+                    float radial = Mathf.Pow(rx * rx * rx * rx + rz * rz * rz * rz, 0.25f);
+                    float mask = Mathf.SmoothStep(0f, 1f, (radial - 1.0f) / 1.15f);
+
+                    if (mask <= 0.0001f)
+                    {
+                        heights[z, x] = 0f;
+                        continue;
+                    }
+
+                    // Multi-octave rolling hills with smooth C1-continuous undulations (zero V-fold ridges)
+                    float n1 = Mathf.PerlinNoise((wx + 500f) * 0.0055f, (wz + 500f) * 0.0055f);
+                    float n2 = Mathf.PerlinNoise((wx + 1200f) * 0.014f, (wz + 1200f) * 0.014f) * 0.35f;
+                    float n3 = Mathf.PerlinNoise((wx + 200f) * 0.008f, (wz + 200f) * 0.008f) - 0.5f;
+                    float ridge = 1f - Mathf.Clamp01(n3 * n3 * 4f);
+                    float boostX = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(-wx / 150f));
+                    float boostZ = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((wz + 30f) / 120f));
+                    float nwBoost = 1.0f + 0.40f * boostX * boostZ;
+
+                    float worldH = mask * nwBoost * (6f + n1 * 22f + n2 * 10f + ridge * 7f);
+                    heights[z, x] = Mathf.Clamp01(worldH / maxH);
+                }
+            }
+            td.SetHeights(0, 0, heights);
+        }
+
+        private void PopulateHillsideTrees(Terrain terrain)
+        {
+            if (terrain == null || terrain.terrainData == null) return;
+            if (GameObject.Find("HillsideForest") != null) return;
+
+            var oakPrefab = Resources.Load<GameObject>("Environment/Oak_Tree");
+            var birchPrefab = Resources.Load<GameObject>("Environment/Birch_Tree");
+            if (oakPrefab == null && birchPrefab == null) return;
+
+            var forestRoot = new GameObject("HillsideForest");
+            var td = terrain.terrainData;
+            float w = td.size.x;
+            float l = td.size.z;
+            var rng = new System.Random(42);
+
+            for (int i = 0; i < 85; i++)
+            {
+                float wx = (float)(rng.NextDouble() * 580.0 - 290.0);
+                float wz = (float)(rng.NextDouble() * 580.0 - 290.0);
+                if (Mathf.Max(Mathf.Abs(wx), Mathf.Abs(wz)) < 146f) continue;
+
+                float normX = (wx + w * 0.5f) / w;
+                float normZ = (wz + l * 0.5f) / l;
+                if (td.GetSteepness(normX, normZ) > 26f) continue;
+
+                float wy = terrain.SampleHeight(new Vector3(wx, 0f, wz)) + terrain.transform.position.y;
+                var prefab = ((i % 2 == 0 || birchPrefab == null) && oakPrefab != null) ? oakPrefab : birchPrefab;
+                var tree = Instantiate(prefab, new Vector3(wx, wy - 0.05f, wz), Quaternion.Euler(0f, (float)(rng.NextDouble() * 360.0), 0f), forestRoot.transform);
+                tree.name = $"HillTree_{i}";
+                float s = 0.85f + (float)rng.NextDouble() * 0.45f;
+                tree.transform.localScale = Vector3.one * s;
+            }
+        }
+
         private void PaintTerrainAlphamaps(TerrainData td)
         {
+            if (td.alphamapResolution < 512)
+                td.alphamapResolution = 512;
+
             int res = td.alphamapResolution;
-            if (res <= 0) res = 128;            float[,,] maps = new float[res, res, 4];
+            float[,,] maps = new float[res, res, 4];
             float terrainWidth = td.size.x;
             float terrainLength = td.size.z;
 
@@ -543,43 +656,69 @@ namespace HeavyVehiclesWorld.Systems
             {
                 for (int x = 0; x < res; x++)
                 {
-                    float wx = ((float)x / res) * terrainWidth - (terrainWidth * 0.5f);
-                    float wz = ((float)y / res) * terrainLength - (terrainLength * 0.5f);
+                    float u = (x + 0.5f) / res;
+                    float v = (y + 0.5f) / res;
+                    float wx = u * terrainWidth - (terrainWidth * 0.5f);
+                    float wz = v * terrainLength - (terrainLength * 0.5f);
+                    float slope = td.GetSteepness(u, v);
+
+                    float edgeNoise = (Mathf.PerlinNoise((wx + 310f) * 0.075f, (wz + 710f) * 0.075f) - 0.5f) * 8.0f;
+                    float patchNoise = Mathf.PerlinNoise((wx + 90f) * 0.04f, (wz + 140f) * 0.04f);
 
                     float grass = 1.0f;
                     float dirt = 0.0f;
                     float asphalt = 0.0f;
                     float rock = 0.0f;
 
-                    // Road Track: Asphalt
-                    if (Mathf.Abs(wx) < 7.5f && Mathf.Abs(wz) < 200f)
+                    // Road Track: Asphalt + narrow gravel shoulder matching shortened road network
+                    bool onMainRoad = Mathf.Abs(wx) < 8.0f && Mathf.Abs(wz) < 142f;
+                    bool onCrossRoad = Mathf.Abs(wz - 50f) < 8.0f && Mathf.Abs(wx) < 130f;
+                    if (onMainRoad || onCrossRoad)
                     {
                         asphalt = 1.0f;
                         grass = 0.0f;
                     }
-                    else if (Mathf.Abs(wz - 50f) < 7.5f && Mathf.Abs(wx) < 150f)
+                    else
                     {
-                        asphalt = 1.0f;
-                        grass = 0.0f;
-                    }
-                    // Construction Dirt Zone: (35, 35) size 60x60
-                    else if (Mathf.Abs(wx - 35f) < 30f && Mathf.Abs(wz - 35f) < 30f)
-                    {
-                        dirt = 0.95f;
-                        grass = 0.05f;
-                    }
-                    // Quarry Gravel / Rock Zone: (-35, 35) size 60x60
-                    else if (Mathf.Abs(wx + 35f) < 30f && Mathf.Abs(wz - 35f) < 30f)
-                    {
-                        rock = 0.90f;
-                        dirt = 0.10f;
-                        grass = 0.0f;
-                    }
-                    // Farm Wheat Field: (45, -40) size 80x80
-                    else if (Mathf.Abs(wx - 45f) < 40f && Mathf.Abs(wz + 40f) < 40f)
-                    {
-                        dirt = 0.65f;
-                        grass = 0.35f;
+                        float dConstr = Mathf.Max(Mathf.Abs(wx - 35f), Mathf.Abs(wz - 35f));
+                        if (dConstr < 34f + edgeNoise)
+                        {
+                            float w = Mathf.SmoothStep(1f, 0f, (dConstr - (24f + edgeNoise)) / 10f);
+                            dirt = Mathf.Max(dirt, w * (0.85f + patchNoise * 0.15f));
+                            rock = Mathf.Max(rock, w * 0.10f * patchNoise);
+                        }
+
+                        float dQuarry = Mathf.Max(Mathf.Abs(wx + 35f), Mathf.Abs(wz - 35f));
+                        if (dQuarry < 34f + edgeNoise)
+                        {
+                            float w = Mathf.SmoothStep(1f, 0f, (dQuarry - (24f + edgeNoise)) / 10f);
+                            rock = Mathf.Max(rock, w * 0.85f);
+                            dirt = Mathf.Max(dirt, w * 0.15f);
+                        }
+
+                        // Farm Wheat Field: rich tilled soil
+                        float dxFarm = Mathf.Abs(wx - 45f);
+                        float dzFarm = Mathf.Abs(wz + 40f);
+                        float dFarm = Mathf.Max(dxFarm, dzFarm);
+                        if (dFarm < 43f + edgeNoise * 0.5f)
+                        {
+                            float w = Mathf.SmoothStep(1f, 0f, (dFarm - (36f + edgeNoise * 0.5f)) / 7f);
+                            dirt = Mathf.Max(dirt, w * 0.82f);
+                        }
+
+                        // Natural hill slope rock blending
+                        if (slope > 16f)
+                        {
+                            float sr = Mathf.Clamp01((slope - 16f) / 14f);
+                            rock = Mathf.Max(rock, sr);
+                            dirt = Mathf.Max(dirt, sr * 0.25f);
+                        }
+                        else if (patchNoise > 0.72f && Mathf.Max(Mathf.Abs(wx), Mathf.Abs(wz)) > 110f)
+                        {
+                            dirt = Mathf.Max(dirt, (patchNoise - 0.72f) * 2.0f);
+                        }
+
+                        grass = Mathf.Max(0f, 1.0f - (dirt + rock));
                     }
 
                     float total = grass + dirt + asphalt + rock;
@@ -642,20 +781,37 @@ namespace HeavyVehiclesWorld.Systems
             var treeInstances = new List<TreeInstance>();
             float terrainWidth = td.size.x;
             float terrainLength = td.size.z;
+            int protoCount = td.treePrototypes.Length;
 
-            // Roadside trees along both sides of highway
-            for (int i = -8; i <= 8; i++)
+            // Scatter realistic trees across outer hillside countryside and distant fields
+            var rng = new System.Random(42);
+            for (int i = 0; i < 160; i++)
             {
-                if (i == 0 || i == 1) continue;
-                float wz = i * 22f;
-                AddTerrainTree(treeInstances, -14f, wz, terrainWidth, terrainLength, 0);
-                AddTerrainTree(treeInstances,  14f, wz, terrainWidth, terrainLength, 0);
-            }
+                float wx = (float)(rng.NextDouble() * 680.0 - 340.0);
+                float wz = (float)(rng.NextDouble() * 680.0 - 340.0);
 
-            // Boundary trees along farm field
-            for (int i = 0; i < 6; i++)
-            {
-                AddTerrainTree(treeInstances, 85f, -80f + i * 16f, terrainWidth, terrainLength, 0);
+                // Keep central work/road area clear for hand-placed hero roadside/site trees
+                if (Mathf.Max(Mathf.Abs(wx), Mathf.Abs(wz)) < 115f) continue;
+                if (Mathf.Abs(wx) < 22f || Mathf.Abs(wz - 50f) < 22f) continue;
+
+                float normX = (wx + terrainWidth * 0.5f) / terrainWidth;
+                float normZ = (wz + terrainLength * 0.5f) / terrainLength;
+                if (td.GetSteepness(normX, normZ) > 28f) continue;
+
+                float normY = td.GetInterpolatedHeight(normX, normZ) / td.size.y;
+                float scale = 0.75f + (float)rng.NextDouble() * 0.55f;
+                int pIdx = i % protoCount;
+
+                treeInstances.Add(new TreeInstance
+                {
+                    position = new Vector3(normX, normY, normZ),
+                    widthScale = scale,
+                    heightScale = scale,
+                    rotation = (float)(rng.NextDouble() * Mathf.PI * 2.0),
+                    color = Color.white,
+                    lightmapColor = Color.white,
+                    prototypeIndex = pIdx
+                });
             }
 
             td.treeInstances = treeInstances.ToArray();

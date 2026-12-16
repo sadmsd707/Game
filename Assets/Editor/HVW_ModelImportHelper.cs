@@ -1,232 +1,470 @@
 using System.IO;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEditor;
+using UnityEngine.Rendering;
 using HeavyVehiclesWorld.Vehicles;
+using HeavyVehiclesWorld.Systems;
 
 namespace HeavyVehiclesWorld.Editor
 {
     /// <summary>
-    /// Step 1 — Vehicle Model Import Helper.
+    /// Step 1 — Vehicle & Environment Model Import + Resource Baker.
     ///
-    /// Scans Assets/Models/Vehicles/<VehicleType>/ for vehicle_body.glb files,
-    /// instantiates them into the scene under each vehicle's root (as a child named
-    /// "ImportedModel"), scales/positions them to match the physics collider box,
-    /// and writes .meta files so Unity tracks them.
-    ///
-    /// Run via menu: HeavyVehiclesWorld → Step 1 → Import Vehicle Models
-    ///
-    /// Rules enforced:
-    ///   - Does NOT touch WheelColliders or Rigidbody.
-    ///   - Strips any MeshCollider from imported geometry (physics stays in existing colliders).
-    ///   - If no .glb exists for a vehicle, it is skipped (placeholder stays active).
-    ///   - Reports exactly what was imported and what is missing.
+    /// Imports .glb / .gltf models via Unity glTFast, normalizes forward facing (+Z),
+    /// scale, grounding, and GPU instancing, merges multi-twig tree canopies into single
+    /// instanced UInt32 meshes, and bakes clean .prefab assets into Assets/Resources/.
     /// </summary>
     public static class HVW_ModelImportHelper
     {
+        private struct EnvAssetSpec
+        {
+            public string srcPath;
+            public string prefabName;
+            public float targetHeight;
+            public float targetWidth;
+            public bool isTree;
+            public bool layFlat;
+            public string keepOnlyChild;
+        }
+
+        private static readonly EnvAssetSpec[] EnvSpecs =
+        {
+            new EnvAssetSpec { srcPath = "Assets/Models/Environment/Trees/oak_tree.glb",                             prefabName = "Oak_Tree",         targetHeight = 9.5f,  isTree = true },
+            new EnvAssetSpec { srcPath = "Assets/Models/Environment/Trees/birch_tree.glb",                           prefabName = "Birch_Tree",       targetHeight = 10.5f, isTree = true },
+            new EnvAssetSpec { srcPath = "Assets/Models/Environment/Trees/shrub_02/shrub_02.gltf",                   prefabName = "shrub_02",         targetHeight = 1.35f, keepOnlyChild = "shrub_02_b" },
+            new EnvAssetSpec { srcPath = "Assets/Models/Environment/Trees/shrub_03/shrub_03.gltf",                   prefabName = "shrub_03",         targetHeight = 0.70f, keepOnlyChild = "shrub_03_a" },
+            new EnvAssetSpec { srcPath = "Assets/Models/Environment/Trees/grass_medium_01/grass_medium_01.gltf",     prefabName = "grass_medium_01",  targetHeight = 0.55f, keepOnlyChild = "grass_medium_01_large_b_LOD0" },
+            new EnvAssetSpec { srcPath = "Assets/Models/Environment/Props/concrete_barrier/concrete_road_barrier_02.gltf", prefabName = "concrete_barrier", targetHeight = 1.00f },
+            new EnvAssetSpec { srcPath = "Assets/Models/Environment/Props/Barrel_01/Barrel_01.gltf",                 prefabName = "Barrel_01",        targetHeight = 0.95f },
+            new EnvAssetSpec { srcPath = "Assets/Models/Environment/Props/wooden_crate_01/wooden_crate_01.gltf",     prefabName = "wooden_crate_01",  targetHeight = 0.95f },
+            new EnvAssetSpec { srcPath = "Assets/Models/Environment/Props/boulder_01/boulder_01.gltf",               prefabName = "boulder_01",       targetHeight = 1.90f },
+            new EnvAssetSpec { srcPath = "Assets/Models/Environment/Props/rock_07/rock_07.gltf",                     prefabName = "rock_07",          targetHeight = 1.50f },
+            new EnvAssetSpec { srcPath = "Assets/Models/Environment/Props/old_tyre/old_tyre.gltf",                   prefabName = "old_tyre",         targetHeight = 0f, targetWidth = 0.90f, layFlat = true },
+        };
+
+        // Exact verified yaw corrections (degrees) so every vehicle faces +Z forward:
+        //   Car       -> Front (+Z): 0
+        //   Truck     -> Cab (-X): +90 -> +Z
+        //   Tractor   -> Hood (-X), Cab (+X): +90 -> +Z
+        //   JCB       -> Backhoe arm (+X), Loader (-X): +90 -> +Z
+        //   Excavator -> Blade/boom (+X): -90 -> +Z
+        //   Harvester -> Windscreen/SliceyBits (-X): +90 -> +Z
+        private static readonly Dictionary<VehicleType, float> VehicleYawFixes = new Dictionary<VehicleType, float>
+        {
+            { VehicleType.Car,        0f },
+            { VehicleType.Truck,     90f },
+            { VehicleType.Tractor,   90f },
+            { VehicleType.JCB,       90f },
+            { VehicleType.Excavator,-90f },
+            { VehicleType.Harvester, 90f },
+        };
+
+        [MenuItem("HeavyVehiclesWorld/Step 1 - Inspect Imported Models")]
+        public static void InspectImportedModels()
+        {
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("=== HVW Model & Shader Inspection ===");
+
+            var types = new[] { VehicleType.Car, VehicleType.Truck, VehicleType.Tractor, VehicleType.JCB, VehicleType.Excavator, VehicleType.Harvester };
+            foreach (var vt in types)
+            {
+                InspectSingleAsset($"Assets/Models/Vehicles/{vt}/vehicle_body.glb", sb);
+            }
+            foreach (var spec in EnvSpecs)
+            {
+                InspectSingleAsset(spec.srcPath, sb);
+            }
+            Debug.Log(sb.ToString());
+        }
+
+        private static void InspectSingleAsset(string assetPath, System.Text.StringBuilder sb)
+        {
+            var go = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+            if (go == null)
+            {
+                sb.AppendLine($"[INSPECT] MISSING GameObject at {assetPath} (importer={AssetImporter.GetAtPath(assetPath)?.GetType().Name})");
+                return;
+            }
+            var inst = (GameObject)PrefabUtility.InstantiatePrefab(go);
+            var rends = inst.GetComponentsInChildren<Renderer>(true);
+            if (rends.Length > 0)
+            {
+                Bounds b = rends[0].bounds;
+                for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
+                var shaders = new HashSet<string>();
+                foreach (var r in rends)
+                    foreach (var m in r.sharedMaterials)
+                        if (m != null) shaders.Add($"{m.shader?.name}(inst={m.enableInstancing})");
+
+                sb.AppendLine($"[INSPECT] OK {assetPath}: rends={rends.Length}, center={b.center}, min={b.min}, max={b.max}, shaders=[{string.Join(", ", shaders)}]");
+                int printed = 0;
+                foreach (var r in rends)
+                {
+                    string nl = r.name.ToLowerInvariant();
+                    if (nl.Contains("cab") || nl.Contains("tipper") || nl.Contains("windscreen") || nl.Contains("slicey") ||
+                        nl.Contains("loader") || nl.Contains("backhoe") || nl.Contains("hood") || nl.Contains("blade") ||
+                        nl.Contains("wheel") || nl.Contains("tire") || nl.Contains("rim") || nl.Contains("lamp") || nl.Contains("body"))
+                    {
+                        sb.AppendLine($"   rend: '{r.name}' boundsCenter={r.bounds.center} size={r.bounds.size}");
+                        printed++;
+                        if (printed >= 14) break;
+                    }
+                }
+            }
+            else
+            {
+                sb.AppendLine($"[INSPECT] EMPTY RENDERERS {assetPath}");
+            }
+            Object.DestroyImmediate(inst);
+        }
+
         [MenuItem("HeavyVehiclesWorld/Step 1 - Import Vehicle Models")]
         public static void ImportVehicleModels()
         {
-            int imported = 0;
-            int skipped  = 0;
-            var report   = new System.Text.StringBuilder();
-            report.AppendLine("=== Step 1 Vehicle Model Import Report ===\n");
+            var report = new System.Text.StringBuilder();
+            report.AppendLine("=== Step 1 Vehicle & Environment Baking Report ===\n");
 
-            // Vehicle type to folder name mapping
-            var vehicleFolders = new System.Collections.Generic.Dictionary<VehicleType, string>
+            Directory.CreateDirectory("Assets/Resources/Vehicles");
+            Directory.CreateDirectory("Assets/Resources/Environment");
+            Directory.CreateDirectory("Assets/Resources/Environment/Meshes");
+
+            int bakedVeh = 0;
+            var vehicleTypes = new[] { VehicleType.Car, VehicleType.Truck, VehicleType.Tractor, VehicleType.JCB, VehicleType.Excavator, VehicleType.Harvester };
+            foreach (var vType in vehicleTypes)
             {
-                { VehicleType.Car,       "Car"       },
-                { VehicleType.Truck,     "Truck"     },
-                { VehicleType.Tractor,   "Tractor"   },
-                { VehicleType.JCB,       "JCB"       },
-                { VehicleType.Excavator, "Excavator" },
-                { VehicleType.Harvester, "Harvester" },
-            };
-
-            foreach (var kvp in vehicleFolders)
-            {
-                var vType  = kvp.Key;
-                var folder = kvp.Value;
-                string assetPath = $"Assets/Models/Vehicles/{folder}/vehicle_body.glb";
-                string fullPath  = Path.Combine(Application.dataPath, "..", assetPath);
-
-                // Check if the GLB exists
-                if (!File.Exists(fullPath))
-                {
-                    report.AppendLine($"❌ {folder}: vehicle_body.glb NOT FOUND — placeholder stays active");
-                    skipped++;
-                    continue;
-                }
-
-                // Find the vehicle controller in the scene
-                var ctrl = FindVehicleController(vType);
-                if (ctrl == null)
-                {
-                    report.AppendLine($"⚠️  {folder}: GLB found but no {vType} in scene yet — will bind on first play");
-                    skipped++;
-                    continue;
-                }
-
-                var vehicleRoot = ctrl.transform;
-
-                // Check if already imported
-                var existingImport = vehicleRoot.Find("ImportedModel");
-                if (existingImport != null)
-                {
-                    report.AppendLine($"✅ {folder}: ImportedModel already present — skipping re-import");
-                    imported++;
-                    continue;
-                }
-
-                // Load the GLB asset
-                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
-                if (prefab == null)
-                {
-                    // Force Unity to import it
-                    AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceSynchronousImport);
-                    prefab = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
-                }
-
-                if (prefab == null)
-                {
-                    report.AppendLine($"❌ {folder}: GLB found on disk but Unity could not load it as a prefab");
-                    skipped++;
-                    continue;
-                }
-
-                // Instantiate under vehicle root
-                var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, vehicleRoot);
-                instance.name = "ImportedModel";
-
-                // Scale and position to fit the physics collider
-                FitModelToCollider(instance.transform, vehicleRoot, vType);
-
-                // Strip any mesh colliders from imported geo (keep existing physics)
-                foreach (var col in instance.GetComponentsInChildren<Collider>())
-                {
-                    if (!(col is WheelCollider))
-                        Object.DestroyImmediate(col);
-                }
-
-                // Apply URP/Lit materials to all renderers
-                ApplyURPMaterials(instance, vType);
-
-                // Hide placeholder
-                var slot = vehicleRoot.GetComponent<VehicleModelSlot>();
-                if (slot != null && slot.placeholderVisuals != null)
-                    slot.placeholderVisuals.SetActive(false);
-
-                EditorUtility.SetDirty(vehicleRoot.gameObject);
-
-                report.AppendLine($"✅ {folder}: Imported vehicle_body.glb → scale={instance.transform.localScale}, pos={instance.transform.localPosition}");
-                imported++;
+                string srcPath = $"Assets/Models/Vehicles/{vType}/vehicle_body.glb";
+                if (BakeVehiclePrefab(srcPath, vType, report))
+                    bakedVeh++;
             }
 
-            report.AppendLine($"\nSummary: {imported} imported, {skipped} skipped/missing");
+            int bakedEnv = 0;
+            foreach (var spec in EnvSpecs)
+            {
+                if (BakeEnvironmentPrefab(spec, report))
+                    bakedEnv++;
+            }
+
+            CleanupSceneTreePrototype(report);
+
+            report.AppendLine($"\nSummary: {bakedVeh}/6 vehicles baked, {bakedEnv}/{EnvSpecs.Length} environment prefabs baked.");
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
 
             Debug.Log(report.ToString());
             if (!Application.isBatchMode)
-                EditorUtility.DisplayDialog("Step 1 — Vehicle Model Import", report.ToString(), "OK");
+                EditorUtility.DisplayDialog("Step 1 — Bake Models", report.ToString(), "OK");
         }
 
-        // ── Helpers ──────────────────────────────────────────────────────────
-
-        private static VehicleController FindVehicleController(VehicleType type)
+        private static bool BakeVehiclePrefab(string srcAssetPath, VehicleType vType, System.Text.StringBuilder report)
         {
-            var allCtrls = Object.FindObjectsByType<VehicleController>(FindObjectsSortMode.None);
-            foreach (var c in allCtrls)
-                if (c.vehicleType == type) return c;
-            return null;
-        }
-
-        /// <summary>
-        /// Scale and position the imported model to fit inside the existing BoxCollider.
-        /// Does NOT move or change the BoxCollider.
-        /// </summary>
-        private static void FitModelToCollider(Transform modelT, Transform vehicleRoot, VehicleType vType)
-        {
-            // Get the existing box collider size as the target bounding box
-            var box = vehicleRoot.GetComponent<BoxCollider>();
-            Vector3 targetSize = box != null ? box.size : new Vector3(2f, 1.5f, 4f);
-
-            // Reset the model transform before measuring its bounds
-            modelT.localPosition = Vector3.zero;
-            modelT.localRotation = Quaternion.identity;
-            modelT.localScale    = Vector3.one;
-
-            // Measure model bounds in local space
-            var renderers = modelT.GetComponentsInChildren<Renderer>();
-            if (renderers.Length == 0) return;
-
-            Bounds bounds = renderers[0].bounds;
-            foreach (var r in renderers) bounds.Encapsulate(r.bounds);
-
-            // Convert bounds size to local space of the vehicle root
-            Vector3 modelSize = bounds.size;
-            if (modelSize.x < 0.001f || modelSize.y < 0.001f || modelSize.z < 0.001f) return;
-
-            // Uniform scale to fit the longest axis, then fine-tune
-            float scaleX = targetSize.x / modelSize.x;
-            float scaleY = targetSize.y / modelSize.y;
-            float scaleZ = targetSize.z / modelSize.z;
-            float uniformScale = Mathf.Min(scaleX, Mathf.Min(scaleY, scaleZ));
-
-            modelT.localScale = Vector3.one * uniformScale;
-
-            // Centre the model on the collider centre offset
-            Vector3 colliderCenter = box != null ? box.center : new Vector3(0, 0.75f, 0);
-            modelT.localPosition = colliderCenter - (bounds.center - vehicleRoot.position) * uniformScale;
-        }
-
-        /// <summary>
-        /// Apply URP/Lit materials so the model uses the render pipeline correctly.
-        /// Uses the vehicle's colour palette.
-        /// </summary>
-        private static void ApplyURPMaterials(GameObject model, VehicleType vType)
-        {
-            var shader = Shader.Find("Universal Render Pipeline/Lit");
-            if (shader == null) shader = Shader.Find("Standard");
-
-            Color bodyColor = vType switch
+            var srcGo = AssetDatabase.LoadAssetAtPath<GameObject>(srcAssetPath);
+            if (srcGo == null)
             {
-                VehicleType.Car       => new Color(0.20f, 0.40f, 0.80f),   // Cobalt blue
-                VehicleType.Truck     => new Color(0.80f, 0.30f, 0.10f),   // Orange-red
-                VehicleType.Tractor   => new Color(0.10f, 0.55f, 0.15f),   // John Deere green
-                VehicleType.JCB       => new Color(1.00f, 0.75f, 0.00f),   // JCB yellow
-                VehicleType.Excavator => new Color(1.00f, 0.65f, 0.00f),   // Excavator orange-yellow
-                VehicleType.Harvester => new Color(0.85f, 0.20f, 0.10f),   // Combine red
-                _                     => Color.grey
+                AssetDatabase.ImportAsset(srcAssetPath, ImportAssetOptions.ForceSynchronousImport);
+                srcGo = AssetDatabase.LoadAssetAtPath<GameObject>(srcAssetPath);
+            }
+            if (srcGo == null)
+            {
+                report.AppendLine($"❌ {vType}: could not load {srcAssetPath}");
+                return false;
+            }
+
+            string outDir = $"Assets/Resources/Vehicles/{vType}";
+            string matDir = $"{outDir}/Materials";
+            Directory.CreateDirectory(outDir);
+            Directory.CreateDirectory(matDir);
+
+            var bakeRoot = new GameObject($"Vehicle_{vType}");
+            var modelChild = (GameObject)PrefabUtility.InstantiatePrefab(srcGo);
+            modelChild.name = "ModelRoot";
+            modelChild.transform.SetParent(bakeRoot.transform, false);
+
+            float yaw = VehicleYawFixes.TryGetValue(vType, out float y) ? y : 0f;
+            modelChild.transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
+            modelChild.transform.localPosition = Vector3.zero;
+            modelChild.transform.localScale = Vector3.one;
+
+            foreach (var col in modelChild.GetComponentsInChildren<Collider>(true))
+                Object.DestroyImmediate(col);
+
+            // Center in XZ and rest lowest point cleanly at local Y = 0
+            var rends = modelChild.GetComponentsInChildren<Renderer>(true);
+            if (rends.Length > 0)
+            {
+                Bounds b = rends[0].bounds;
+                for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
+                modelChild.transform.position = new Vector3(-b.center.x, -b.min.y, -b.center.z);
+            }
+
+            UpgradeAndSaveMaterials(bakeRoot, matDir, enableInstancing: true, doubleSidedFoliage: false);
+
+            string prefabPath = $"{outDir}/vehicle_body.prefab";
+            if (AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath) != null)
+                AssetDatabase.DeleteAsset(prefabPath);
+
+            PrefabUtility.SaveAsPrefabAsset(bakeRoot, prefabPath);
+            Object.DestroyImmediate(bakeRoot);
+
+            report.AppendLine($"✅ {vType}: Baked (+Z yaw={yaw}°) -> {prefabPath}");
+            return true;
+        }
+
+        private static bool BakeEnvironmentPrefab(EnvAssetSpec spec, System.Text.StringBuilder report)
+        {
+            var srcGo = AssetDatabase.LoadAssetAtPath<GameObject>(spec.srcPath);
+            if (srcGo == null)
+            {
+                AssetDatabase.ImportAsset(spec.srcPath, ImportAssetOptions.ForceSynchronousImport);
+                srcGo = AssetDatabase.LoadAssetAtPath<GameObject>(spec.srcPath);
+            }
+            if (srcGo == null)
+            {
+                report.AppendLine($"⚠️ Env missing: {spec.srcPath}");
+                return false;
+            }
+
+            string matDir = $"Assets/Resources/Environment/Materials/{spec.prefabName}";
+            Directory.CreateDirectory(matDir);
+
+            var bakeRoot = new GameObject(spec.prefabName);
+            var child = (GameObject)PrefabUtility.InstantiatePrefab(srcGo);
+            child.transform.SetParent(bakeRoot.transform, false);
+            child.transform.localPosition = Vector3.zero;
+            child.transform.localRotation = spec.layFlat ? Quaternion.Euler(90f, 0f, 0f) : Quaternion.identity;
+            child.transform.localScale = Vector3.one;
+
+            foreach (var col in child.GetComponentsInChildren<Collider>(true))
+                Object.DestroyImmediate(col);
+
+            // Isolate single variant from multi-variant Poly Haven foliage packs (shrub_02/03, grass_medium_01)
+            if (!string.IsNullOrEmpty(spec.keepOnlyChild))
+            {
+                IsolateSingleVariant(child.transform, spec.keepOnlyChild);
+            }
+
+            // Compute scale factor to target real-world height/width and ground bottom to Y = 0
+            var rends = child.GetComponentsInChildren<Renderer>(true);
+            if (rends.Length > 0)
+            {
+                Bounds b = rends[0].bounds;
+                for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
+
+                float scale = 1f;
+                if (spec.targetHeight > 0.01f && b.size.y > 0.001f)
+                    scale = spec.targetHeight / b.size.y;
+                else if (spec.targetWidth > 0.01f && Mathf.Max(b.size.x, b.size.z) > 0.001f)
+                    scale = spec.targetWidth / Mathf.Max(b.size.x, b.size.z);
+
+                child.transform.localScale = Vector3.one * scale;
+                Bounds scaledB = rends[0].bounds;
+                for (int i = 1; i < rends.Length; i++) scaledB.Encapsulate(rends[i].bounds);
+                child.transform.position = new Vector3(-scaledB.center.x, -scaledB.min.y, -scaledB.center.z);
+            }
+
+            bool isPlant = spec.isTree || spec.prefabName.StartsWith("shrub") || spec.prefabName.StartsWith("grass");
+            UpgradeAndSaveMaterials(bakeRoot, matDir, enableInstancing: true, doubleSidedFoliage: isPlant);
+
+            // Combine multi-twig tree canopies into a single root MeshFilter+MeshRenderer so Terrain TreePrototype instances cleanly with minimal draw calls
+            if (spec.isTree)
+            {
+                CombineTreeIntoSingleRootRenderer(bakeRoot, spec.prefabName);
+            }
+
+            string prefabPath = $"Assets/Resources/Environment/{spec.prefabName}.prefab";
+            if (AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath) != null)
+                AssetDatabase.DeleteAsset(prefabPath);
+
+            PrefabUtility.SaveAsPrefabAsset(bakeRoot, prefabPath);
+            Object.DestroyImmediate(bakeRoot);
+
+            report.AppendLine($"✅ Env baked: {spec.prefabName} -> {prefabPath}");
+            return true;
+        }
+
+        private static void IsolateSingleVariant(Transform gltfRoot, string keepName)
+        {
+            Transform keepT = null;
+            foreach (var r in gltfRoot.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (r.name == keepName)
+                {
+                    keepT = r.transform;
+                    break;
+                }
+            }
+            if (keepT == null) return;
+
+            // Reparent kept variant directly under gltfRoot at zero offset, then destroy all siblings
+            keepT.SetParent(gltfRoot, true);
+            keepT.localPosition = Vector3.zero;
+            var toDestroy = new List<GameObject>();
+            for (int i = 0; i < gltfRoot.childCount; i++)
+            {
+                var c = gltfRoot.GetChild(i);
+                if (c != keepT) toDestroy.Add(c.gameObject);
+            }
+            foreach (var go in toDestroy)
+                Object.DestroyImmediate(go);
+        }
+
+        private static void CombineTreeIntoSingleRootRenderer(GameObject treeRoot, string namePrefix)
+        {
+            var filters = treeRoot.GetComponentsInChildren<MeshFilter>(true);
+            if (filters.Length <= 1) return;
+
+            var byMat = new Dictionary<Material, List<CombineInstance>>();
+            foreach (var mf in filters)
+            {
+                var mr = mf.GetComponent<MeshRenderer>();
+                if (mf.sharedMesh == null || mr == null || mr.sharedMaterials.Length == 0) continue;
+
+                Mesh mesh = mf.sharedMesh;
+                for (int s = 0; s < Mathf.Min(mesh.subMeshCount, mr.sharedMaterials.Length); s++)
+                {
+                    var mat = mr.sharedMaterials[s];
+                    if (mat == null) continue;
+                    if (!byMat.TryGetValue(mat, out var list))
+                    {
+                        list = new List<CombineInstance>();
+                        byMat[mat] = list;
+                    }
+                    list.Add(new CombineInstance
+                    {
+                        mesh = mesh,
+                        subMeshIndex = s,
+                        transform = treeRoot.transform.worldToLocalMatrix * mf.transform.localToWorldMatrix
+                    });
+                }
+            }
+
+            if (byMat.Count == 0) return;
+
+            var matList = new List<Material>();
+            var subMeshCombines = new List<CombineInstance>();
+            var tempMeshes = new List<Mesh>();
+
+            foreach (var kvp in byMat)
+            {
+                var mergedForMat = new Mesh { indexFormat = IndexFormat.UInt32 };
+                mergedForMat.CombineMeshes(kvp.Value.ToArray(), mergeSubMeshes: true, useMatrices: true);
+                matList.Add(kvp.Key);
+                tempMeshes.Add(mergedForMat);
+                subMeshCombines.Add(new CombineInstance
+                {
+                    mesh = mergedForMat,
+                    subMeshIndex = 0,
+                    transform = Matrix4x4.identity
+                });
+            }
+
+            var finalMesh = new Mesh
+            {
+                name = $"{namePrefix}_CombinedMesh",
+                indexFormat = IndexFormat.UInt32
             };
+            finalMesh.CombineMeshes(subMeshCombines.ToArray(), mergeSubMeshes: false, useMatrices: false);
+            finalMesh.RecalculateBounds();
 
-            foreach (var renderer in model.GetComponentsInChildren<Renderer>())
+            foreach (var tm in tempMeshes) Object.DestroyImmediate(tm);
+
+            string meshPath = $"Assets/Resources/Environment/Meshes/{namePrefix}_Mesh.asset";
+            if (AssetDatabase.LoadAssetAtPath<Mesh>(meshPath) != null)
+                AssetDatabase.DeleteAsset(meshPath);
+            AssetDatabase.CreateAsset(finalMesh, meshPath);
+            var persistedMesh = AssetDatabase.LoadAssetAtPath<Mesh>(meshPath);
+
+            // Destroy old children and put single combined MeshFilter + MeshRenderer on root
+            for (int i = treeRoot.transform.childCount - 1; i >= 0; i--)
+                Object.DestroyImmediate(treeRoot.transform.GetChild(i).gameObject);
+
+            var rootMf = treeRoot.AddComponent<MeshFilter>();
+            rootMf.sharedMesh = persistedMesh;
+            var rootMr = treeRoot.AddComponent<MeshRenderer>();
+            rootMr.sharedMaterials = matList.ToArray();
+            rootMr.shadowCastingMode = ShadowCastingMode.On;
+            rootMr.receiveShadows = true;
+        }
+
+        private static void UpgradeAndSaveMaterials(GameObject root, string matSaveDir, bool enableInstancing, bool doubleSidedFoliage)
+        {
+            var urpLit = Shader.Find("Universal Render Pipeline/Lit");
+            var savedMap = new Dictionary<Material, Material>();
+            int idx = 0;
+
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true))
             {
-                var mats = renderer.sharedMaterials;
+                r.shadowCastingMode = ShadowCastingMode.On;
+                r.receiveShadows = true;
+
+                var mats = r.sharedMaterials;
+                bool changed = false;
                 for (int i = 0; i < mats.Length; i++)
                 {
-                    if (mats[i] == null) continue;
-                    var mat = new Material(shader) { name = $"M_{vType}_{i}" };
+                    var srcMat = mats[i];
+                    if (srcMat == null) continue;
 
-                    // Try to preserve existing textures from the GLB
-                    if (mats[i].HasProperty("_MainTex") && mats[i].GetTexture("_MainTex") != null)
-                        mat.SetTexture("_BaseMap", mats[i].GetTexture("_MainTex"));
-                    else if (mats[i].HasProperty("_BaseMap") && mats[i].GetTexture("_BaseMap") != null)
-                        mat.SetTexture("_BaseMap", mats[i].GetTexture("_BaseMap"));
-                    else
+                    if (savedMap.TryGetValue(srcMat, out var cached))
                     {
-                        // No texture — apply vehicle body colour
-                        if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", bodyColor);
-                        if (mat.HasProperty("_Color"))     mat.SetColor("_Color",     bodyColor);
+                        mats[i] = cached;
+                        changed = true;
+                        continue;
                     }
 
-                    // Metallic/smoothness defaults for a painted vehicle
-                    if (mat.HasProperty("_Metallic"))    mat.SetFloat("_Metallic",    0.0f);
-                    if (mat.HasProperty("_Smoothness"))  mat.SetFloat("_Smoothness",  0.5f);
-                    if (mat.HasProperty("_Glossiness"))  mat.SetFloat("_Glossiness",  0.5f);
+                    Material outMat;
+                    string shaderName = srcMat.shader != null ? srcMat.shader.name : "";
+                    bool isValidUrpOrGltf = shaderName.Contains("Universal Render Pipeline") || shaderName.Contains("glTF");
 
-                    mats[i] = mat;
+                    if (isValidUrpOrGltf)
+                    {
+                        outMat = new Material(srcMat);
+                    }
+                    else
+                    {
+                        outMat = new Material(urpLit);
+                        if (srcMat.HasProperty("_BaseColor")) outMat.SetColor("_BaseColor", srcMat.GetColor("_BaseColor"));
+                        else if (srcMat.HasProperty("_Color")) outMat.SetColor("_BaseColor", srcMat.GetColor("_Color"));
+                        if (srcMat.HasProperty("_BaseMap")) outMat.SetTexture("_BaseMap", srcMat.GetTexture("_BaseMap"));
+                        else if (srcMat.HasProperty("_MainTex")) outMat.SetTexture("_BaseMap", srcMat.GetTexture("_MainTex"));
+                    }
+
+                    outMat.enableInstancing = enableInstancing;
+                    if (doubleSidedFoliage && outMat.HasProperty("_Cull"))
+                        outMat.SetFloat("_Cull", 0f);
+
+                    string safeName = string.IsNullOrEmpty(srcMat.name) ? $"Mat_{idx}" : srcMat.name.Replace("/", "_").Replace(":", "_");
+                    string matPath = $"{matSaveDir}/{idx}_{safeName}.mat";
+                    if (AssetDatabase.LoadAssetAtPath<Material>(matPath) != null)
+                        AssetDatabase.DeleteAsset(matPath);
+                    AssetDatabase.CreateAsset(outMat, matPath);
+
+                    var loadedMat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+                    savedMap[srcMat] = loadedMat;
+                    mats[i] = loadedMat;
+                    changed = true;
+                    idx++;
                 }
-                renderer.sharedMaterials = mats;
+                if (changed) r.sharedMaterials = mats;
+            }
+        }
+
+        private static void CleanupSceneTreePrototype(System.Text.StringBuilder report)
+        {
+            var oldTree = GameObject.Find("Prefab_Tree_Oak");
+            if (oldTree != null)
+            {
+                Object.DestroyImmediate(oldTree);
+                report.AppendLine("✅ Removed obsolete scene placeholder Prefab_Tree_Oak.");
+            }
+
+            var vs = Object.FindAnyObjectByType<HVW_VisualSystem>();
+            var oakPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Resources/Environment/Oak_Tree.prefab");
+            if (vs != null && oakPrefab != null)
+            {
+                vs.treePrototypePrefab = oakPrefab;
+                EditorUtility.SetDirty(vs);
+                report.AppendLine("✅ Assigned Oak_Tree.prefab to HVW_VisualSystem.treePrototypePrefab.");
             }
         }
     }

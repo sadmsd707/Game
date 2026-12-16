@@ -37,9 +37,14 @@ namespace HeavyVehiclesWorld.Systems
 
         private void Start()
         {
-            // Auto-build lights if none assigned in inspector
-            if (leftHeadlight  == null) leftHeadlight  = CreateHeadlight("HL_Left",  new Vector3(-0.4f, 0.7f, 1.8f));
-            if (rightHeadlight == null) rightHeadlight = CreateHeadlight("HL_Right", new Vector3( 0.4f, 0.7f, 1.8f));
+            var box = GetComponent<BoxCollider>();
+            float halfW = box != null ? box.size.x * 0.34f : 0.45f;
+            float frontZ = box != null ? box.size.z * 0.48f : 1.8f;
+            float lightY = box != null ? box.center.y : 0.7f;
+
+            // Auto-build bounds-aligned headlights if none assigned in inspector
+            if (leftHeadlight  == null) leftHeadlight  = CreateHeadlight("HL_Left",  new Vector3(-halfW, lightY, frontZ));
+            if (rightHeadlight == null) rightHeadlight = CreateHeadlight("HL_Right", new Vector3( halfW, lightY, frontZ));
 
             // Turn headlights on (they're always on in-game for visibility)
             if (leftHeadlight)  leftHeadlight.enabled  = true;

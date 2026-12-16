@@ -23,24 +23,24 @@ namespace HeavyVehiclesWorld.Systems
     {
         public static HVW_PostProcessing Instance { get; private set; }
 
-        // ── Inspector knobs (safe defaults for mobile) ───────────────────────
+        // ── Inspector knobs (realistic daylight ACES filmlike look) ────────────
         [Header("Bloom")]
-        [Range(0f, 1f)]  public float bloomThreshold  = 0.85f;
-        [Range(0f, 1f)]  public float bloomIntensity  = 0.35f;
-        [Range(0f, 1f)]  public float bloomScatter    = 0.70f;
+        [Range(0f, 2f)]  public float bloomThreshold  = 1.05f;
+        [Range(0f, 1f)]  public float bloomIntensity  = 0.20f;
+        [Range(0f, 1f)]  public float bloomScatter    = 0.65f;
 
         [Header("Color Grading")]
-        [Range(-1f, 1f)] public float postExposure    = 0.1f;
-        [Range(-100f, 100f)] public float contrast    = 15f;
-        [Range(-100f, 100f)] public float saturation  = 18f;
-        [Range(1500f, 20000f)] public float colorTempK = 6500f; // neutral-cool daylight
+        [Range(-1f, 1f)] public float postExposure    = 0.0f;
+        [Range(-100f, 100f)] public float contrast    = 12f;
+        [Range(-100f, 100f)] public float saturation  = 8f;
+        [Range(1500f, 20000f)] public float colorTempK = 6500f;
 
         [Header("Vignette")]
-        [Range(0f, 1f)]  public float vignetteIntensity = 0.22f;
+        [Range(0f, 1f)]  public float vignetteIntensity = 0.16f;
         [Range(0f, 1f)]  public float vignetteSmoothness = 0.45f;
 
         [Header("Film Grain")]
-        [Range(0f, 1f)]  public float grainIntensity  = 0.08f;
+        [Range(0f, 1f)]  public float grainIntensity  = 0.0f;
 
         private Volume _volume;
 
@@ -54,61 +54,76 @@ namespace HeavyVehiclesWorld.Systems
 
         private void SetupGlobalVolume()
         {
-            // Find or create the global post-processing volume
-            _volume = GetComponent<Volume>();
-            if (_volume == null) _volume = gameObject.AddComponent<Volume>();
+            // Reuse GlobalPostProcessVolume if present so there is a single unified Global Volume
+            var existingGo = GameObject.Find("GlobalPostProcessVolume");
+            if (existingGo != null && existingGo != gameObject)
+            {
+                _volume = existingGo.GetComponent<Volume>();
+                var selfVol = GetComponent<Volume>();
+                if (selfVol != null) Destroy(selfVol);
+            }
+            else
+            {
+                _volume = GetComponent<Volume>();
+                if (_volume == null) _volume = gameObject.AddComponent<Volume>();
+            }
+            if (_volume == null) _volume = existingGo.AddComponent<Volume>();
+
             _volume.isGlobal   = true;
             _volume.priority   = 10;
-            _volume.profile    = ScriptableObject.CreateInstance<VolumeProfile>();
-            _volume.profile.name = "HVW_PostProcessProfile";
+            if (_volume.profile == null)
+            {
+                _volume.profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                _volume.profile.name = "HVW_PostProcessProfile";
+            }
 
             // ── Tonemapping (ACES) ───────────────────────────────────────────
-            var tone = _volume.profile.Add<Tonemapping>(overrides: true);
-            tone.mode.value    = TonemappingMode.ACES;
-            tone.mode.overrideState = true;
+            if (!_volume.profile.TryGet<Tonemapping>(out var tone))
+                tone = _volume.profile.Add<Tonemapping>(overrides: true);
+            tone.mode.Override(TonemappingMode.ACES);
 
             // ── Bloom ────────────────────────────────────────────────────────
-            var bloom = _volume.profile.Add<Bloom>(overrides: true);
-            bloom.threshold.value   = bloomThreshold;
-            bloom.intensity.value   = bloomIntensity;
-            bloom.scatter.value     = bloomScatter;
-            bloom.highQualityFiltering.value = false; // mobile perf
-            bloom.threshold.overrideState = bloom.intensity.overrideState =
-            bloom.scatter.overrideState   = bloom.highQualityFiltering.overrideState = true;
+            if (!_volume.profile.TryGet<Bloom>(out var bloom))
+                bloom = _volume.profile.Add<Bloom>(overrides: true);
+            bloom.threshold.Override(bloomThreshold);
+            bloom.intensity.Override(bloomIntensity);
+            bloom.scatter.Override(bloomScatter);
+            bloom.highQualityFiltering.Override(false);
 
             // ── Color Adjustments ────────────────────────────────────────────
-            var ca = _volume.profile.Add<ColorAdjustments>(overrides: true);
-            ca.postExposure.value  = postExposure;
-            ca.contrast.value      = contrast;
-            ca.saturation.value    = saturation;
-            ca.colorFilter.value   = Color.white;
-            ca.postExposure.overrideState = ca.contrast.overrideState =
-            ca.saturation.overrideState   = ca.colorFilter.overrideState = true;
+            if (!_volume.profile.TryGet<ColorAdjustments>(out var ca))
+                ca = _volume.profile.Add<ColorAdjustments>(overrides: true);
+            ca.postExposure.Override(postExposure);
+            ca.contrast.Override(contrast);
+            ca.saturation.Override(saturation);
+            ca.colorFilter.Override(Color.white);
 
             // ── White Balance (cool/neutral daylight) ────────────────────────
-            var wb = _volume.profile.Add<WhiteBalance>(overrides: true);
-            // Convert colour temperature to tint — rough approximation
+            if (!_volume.profile.TryGet<WhiteBalance>(out var wb))
+                wb = _volume.profile.Add<WhiteBalance>(overrides: true);
             float tintK = Mathf.Clamp((colorTempK - 6500f) / 100f, -100f, 100f);
-            wb.temperature.value   = tintK;
-            wb.tint.value          = 0f;
-            wb.temperature.overrideState = wb.tint.overrideState = true;
+            wb.temperature.Override(tintK);
+            wb.tint.Override(0f);
 
             // ── Vignette ─────────────────────────────────────────────────────
-            var vig = _volume.profile.Add<Vignette>(overrides: true);
-            vig.intensity.value    = vignetteIntensity;
-            vig.smoothness.value   = vignetteSmoothness;
-            vig.rounded.value      = true;
-            vig.intensity.overrideState = vig.smoothness.overrideState =
-            vig.rounded.overrideState   = true;
+            if (!_volume.profile.TryGet<Vignette>(out var vig))
+                vig = _volume.profile.Add<Vignette>(overrides: true);
+            vig.intensity.Override(vignetteIntensity);
+            vig.smoothness.Override(vignetteSmoothness);
+            vig.rounded.Override(true);
 
-            // ── Film Grain ───────────────────────────────────────────────────
-            var fg = _volume.profile.Add<FilmGrain>(overrides: true);
-            fg.type.value          = FilmGrainLookup.Thin1;
-            fg.intensity.value     = grainIntensity;
-            fg.response.value      = 0.8f;
-            fg.type.overrideState  = fg.intensity.overrideState = fg.response.overrideState = true;
+            // ── Film Grain (disabled by default for clean realistic sharpness) ──
+            if (_volume.profile.TryGet<FilmGrain>(out var fg))
+                fg.active = grainIntensity > 0.001f;
+            else if (grainIntensity > 0.001f)
+            {
+                fg = _volume.profile.Add<FilmGrain>(overrides: true);
+                fg.type.Override(FilmGrainLookup.Thin1);
+                fg.intensity.Override(grainIntensity);
+                fg.response.Override(0.8f);
+            }
 
-            Debug.Log("[HVW_PostProcessing] Global Volume applied: ACES + Bloom + ColorGrading + Vignette + Grain");
+            Debug.Log("[HVW_PostProcessing] Unified Global Volume applied: ACES + Bloom + ColorGrading + Vignette");
         }
     }
 }

@@ -60,12 +60,17 @@ namespace HeavyVehiclesWorld.Systems
             if (_diagOverlay == null)
                 _diagOverlay = gameObject.AddComponent<HVW_DiagnosticsOverlay>();
 
-            // Initialize Master Visual & PBR System first
-            if (HVW_VisualSystem.Instance == null)
+            // Initialize Master Visual & PBR System safely (prefer component already on WorldInitializer or in scene)
+            var vis = HVW_VisualSystem.Instance ?? GetComponent<HVW_VisualSystem>() ?? FindAnyObjectByType<HVW_VisualSystem>();
+            if (vis == null)
             {
                 var visGo = GameObject.Find("HVW_VisualSystem");
                 if (visGo == null) visGo = new GameObject("HVW_VisualSystem");
-                visGo.AddComponent<HVW_VisualSystem>();
+                vis = visGo.AddComponent<HVW_VisualSystem>();
+            }
+            if (vis != null && HVW_VisualSystem.Instance == null)
+            {
+                vis.ApplyCalibratedLighting();
             }
 
             // Step 3 — Post-processing (Global Volume: ACES, Bloom, Color Grading, Vignette)
@@ -80,12 +85,17 @@ namespace HeavyVehiclesWorld.Systems
             SetupFollowCamera();
             BuildMobileUI();
 
-            // Step 1 — activate any real imported models, hide placeholders where model exists
-            if (GetComponent<HVW_ModelLoader>() == null)
-                gameObject.AddComponent<HVW_ModelLoader>();
+            // Step 1 — activate any real imported models immediately, hiding placeholders cleanly
+            var existingLoader = FindAnyObjectByType<HVW_ModelLoader>();
+            if (existingLoader == null)
+            {
+                var loaderGo = new GameObject("HVW_ModelLoader");
+                existingLoader = loaderGo.AddComponent<HVW_ModelLoader>();
+            }
+            existingLoader.LoadAllVehicleModelsNow();
 
             // Screenshot automation (activates only when -hvwScreenshots flag is passed)
-            if (GetComponent<HVW_StartupScreenshot>() == null)
+            if (FindAnyObjectByType<HVW_StartupScreenshot>() == null)
                 gameObject.AddComponent<HVW_StartupScreenshot>();
 
             // Set Car as default starting vehicle
@@ -147,10 +157,11 @@ namespace HeavyVehiclesWorld.Systems
             if (terrainGo == null)
             {
                 var terrainData = new TerrainData();
+                terrainData.heightmapResolution = 257;
+                terrainData.alphamapResolution = 512;
+                terrainData.baseMapResolution = 1024;
                 terrainData.size = new Vector3(800f, 60f, 800f);
-                terrainData.heightmapResolution = 129;
-                terrainData.baseMapResolution = 512;
-                terrainData.SetDetailResolution(256, 16);
+                terrainData.SetDetailResolution(512, 16);
 
                 if (HVW_VisualSystem.Instance != null)
                 {
@@ -208,132 +219,380 @@ namespace HeavyVehiclesWorld.Systems
         private void BuildRoadTrack()
         {
             var roadRoot = new GameObject("RoadNetwork");
-            var vis = HVW_VisualSystem.Instance;
-            var asphaltMat = (vis != null && vis.asphaltRoadPBR != null) ? vis.asphaltRoadPBR : LoadOrSafeMaterial("Assets/Materials/M_PBR_Asphalt_Road.mat", "M_Road_Asphalt", new Color(0.18f, 0.18f, 0.20f), 0.05f, 0.2f);
-            var stripeMat  = LoadOrSafeMaterial("Assets/Materials/M_PBR_Road_Stripe.mat", "M_Road_Stripe", new Color(0.95f, 0.85f, 0.15f), 0.1f, 0.3f);
-            var curbMat    = (vis != null && vis.concreteCurbsPBR != null) ? vis.concreteCurbsPBR : LoadOrSafeMaterial("Assets/Materials/M_PBR_Concrete_Curbs.mat", "M_Road_Curb", new Color(0.85f, 0.25f, 0.25f), 0.05f, 0.2f);
+            Material asphaltMat = CreateTiledAsphaltMaterial();
+            Material stripeMat  = LoadOrSafeMaterial("Assets/Materials/M_PBR_Road_Stripe.mat", "M_Road_Stripe", new Color(0.92f, 0.90f, 0.84f), 0.0f, 0.35f);
+            Material yellowLineMat = CreateSafeMaterial("M_Road_YellowLine", new Color(0.92f, 0.72f, 0.14f), 0.0f, 0.30f);
+            Material curbMat    = CreateConcreteCurbMaterial();
 
-            // Main Straight Road (North-South) - 400m long, 14m wide
-            CreateRoadSegment(roadRoot, "Road_MainStraight", new Vector3(0, 0.02f, 0), new Vector3(14f, 0.05f, 400f), asphaltMat, stripeMat, curbMat);
+            // Main Straight Highway (North-South) - 280m long (-140..140), 13m wide, UV-tiled PBR asphalt
+            CreateTiledRoadSegment(roadRoot, "Road_MainStraight", new Vector3(0f, 0.015f, 0f), 13f, 280f, northSouth: true, asphaltMat, yellowLineMat, stripeMat, curbMat);
 
-            // East-West Cross Road - 300m long, 14m wide
-            CreateRoadSegment(roadRoot, "Road_CrossRoad", new Vector3(0, 0.02f, 50f), new Vector3(300f, 0.05f, 14f), asphaltMat, stripeMat, curbMat);
+            // East-West Cross Road split cleanly on West and East of intersection (x=-130..-6.5 and +6.5..+130)
+            CreateTiledRoadSegment(roadRoot, "Road_CrossRoad_West", new Vector3(-68.25f, 0.015f, 50f), 123.5f, 13f, northSouth: false, asphaltMat, yellowLineMat, stripeMat, curbMat);
+            CreateTiledRoadSegment(roadRoot, "Road_CrossRoad_East", new Vector3( 68.25f, 0.015f, 50f), 123.5f, 13f, northSouth: false, asphaltMat, yellowLineMat, stripeMat, curbMat);
 
-            // Construction Site Ground (Natural Earth Brown / Dirt - NOT RED)
-            var constrGround = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            constrGround.name = "Zone_ConstructionDirt";
-            constrGround.transform.SetParent(roadRoot.transform);
-            constrGround.transform.position = new Vector3(35f, 0.03f, 35f);
-            constrGround.transform.localScale = new Vector3(60f, 0.05f, 60f);
-            var constrMat = LoadOrSafeMaterial("Assets/Materials/M_PBR_ConstructionDirt.mat", "M_ConstructionDirt", new Color(0.48f, 0.36f, 0.22f), 0.0f, 0.15f);
-            constrGround.GetComponent<Renderer>().sharedMaterial = constrMat;
+            // NOTE: Zone_ConstructionDirt, Zone_WheatField, Zone_QuarryGravel flat primitive cubes removed!
+            // Terrain 512x512 organic PBR Dirt, Farm Soil, and Rock splatmaps render the ground naturally.
 
-            // Farm Field (Golden Wheat Yellow/Amber)
-            var farmGround = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            farmGround.name = "Zone_WheatField";
-            farmGround.transform.SetParent(roadRoot.transform);
-            farmGround.transform.position = new Vector3(45f, 0.03f, -40f);
-            farmGround.transform.localScale = new Vector3(80f, 0.05f, 80f);
-            farmGround.GetComponent<Renderer>().sharedMaterial = LoadOrSafeMaterial("Assets/Materials/M_PBR_WheatField.mat", "M_WheatField", new Color(0.82f, 0.68f, 0.25f), 0.0f, 0.2f);
-
-            // Crop Manager & Wheat Crop Field with cuttable stalks
+            // Crop Manager & Dense Realistic Wheat Crop Field
             var cropMgrGo = new GameObject("CropManager");
             cropMgrGo.transform.SetParent(roadRoot.transform);
             var cropMgr = cropMgrGo.AddComponent<CropManager>();
 
             var fieldGo = new GameObject("WheatField_Crops");
             fieldGo.transform.SetParent(roadRoot.transform);
-            fieldGo.transform.position = new Vector3(45f, 0.05f, -40f);
+            fieldGo.transform.position = new Vector3(45f, 0.02f, -40f);
             var cropField = fieldGo.AddComponent<CropField>();
-            cropField.rows = 20;
-            cropField.columns = 30;
-            cropField.rowSpacing = 2.0f;
-            cropField.columnSpacing = 2.0f;
+            cropField.rows = 30;
+            cropField.columns = 44;
+            cropField.rowSpacing = 1.65f;
+            cropField.columnSpacing = 1.25f;
             cropMgr.RegisterField(cropField);
-
-            // Quarry Dig Site (Grey Rock / Gravel)
-            var quarryGround = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            quarryGround.name = "Zone_QuarryGravel";
-            quarryGround.transform.SetParent(roadRoot.transform);
-            quarryGround.transform.position = new Vector3(-35f, 0.03f, 35f);
-            quarryGround.transform.localScale = new Vector3(60f, 0.05f, 60f);
-            quarryGround.GetComponent<Renderer>().sharedMaterial = LoadOrSafeMaterial("Assets/Materials/M_PBR_QuarryGravel.mat", "M_QuarryGravel", new Color(0.40f, 0.40f, 0.42f), 0.05f, 0.2f);
         }
 
-        private void CreateRoadSegment(GameObject parent, string name, Vector3 pos, Vector3 scale, Material roadMat, Material stripeMat, Material curbMat)
+        private static Material CreateTiledAsphaltMaterial()
         {
-            var road = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            road.name = name;
+            var mat = new Material(HVW_VisualSystem.GetSafeShader()) { name = "M_Road_TiledAsphalt" };
+            var diff = Resources.Load<Texture2D>("Terrain/asphalt_diff_1k");
+            var nor  = Resources.Load<Texture2D>("Terrain/asphalt_nor_1k");
+
+            if (diff != null)
+            {
+                if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", diff);
+                if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", diff);
+                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", new Color(0.88f, 0.88f, 0.90f));
+            }
+            else
+            {
+                var tex = HVW_VisualSystem.CreateProceduralTexture(new Color(0.19f, 0.20f, 0.22f), 64);
+                if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", new Color(0.19f, 0.20f, 0.22f));
+            }
+
+            if (nor != null && mat.HasProperty("_BumpMap"))
+            {
+                mat.SetTexture("_BumpMap", nor);
+                if (mat.HasProperty("_BumpScale")) mat.SetFloat("_BumpScale", 0.9f);
+                mat.EnableKeyword("_NORMALMAP");
+            }
+
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0.0f);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.22f);
+            return mat;
+        }
+
+        private static Material CreateConcreteCurbMaterial()
+        {
+            var mat = new Material(HVW_VisualSystem.GetSafeShader()) { name = "M_Road_ConcreteCurb" };
+            var diff = Resources.Load<Texture2D>("Terrain/rock_diff_1k");
+            if (diff != null && mat.HasProperty("_BaseMap"))
+            {
+                mat.SetTexture("_BaseMap", diff);
+                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", new Color(0.74f, 0.73f, 0.70f));
+            }
+            else if (mat.HasProperty("_BaseColor"))
+            {
+                mat.SetColor("_BaseColor", new Color(0.66f, 0.65f, 0.62f));
+            }
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0f);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.15f);
+            return mat;
+        }
+
+        private static Mesh BuildTiledQuadMesh(float width, float length, float tileMeters)
+        {
+            float hw = width * 0.5f;
+            float hl = length * 0.5f;
+            float u = width / tileMeters;
+            float v = length / tileMeters;
+
+            var mesh = new Mesh { name = $"RoadQuad_{width}x{length}" };
+            mesh.SetVertices(new Vector3[]
+            {
+                new Vector3(-hw, 0f, -hl),
+                new Vector3(-hw, 0f,  hl),
+                new Vector3( hw, 0f,  hl),
+                new Vector3( hw, 0f, -hl)
+            });
+            mesh.SetNormals(new Vector3[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up });
+            mesh.SetUVs(0, new Vector2[]
+            {
+                new Vector2(0f, 0f),
+                new Vector2(0f, v),
+                new Vector2(u, v),
+                new Vector2(u, 0f)
+            });
+            mesh.SetTriangles(new int[] { 0, 1, 2, 0, 2, 3 }, 0);
+            mesh.RecalculateTangents();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private void CreateTiledRoadSegment(GameObject parent, string name, Vector3 pos, float width, float length, bool northSouth,
+            Material roadMat, Material centerStripeMat, Material edgeStripeMat, Material curbMat)
+        {
+            var road = new GameObject(name);
             road.transform.SetParent(parent.transform);
             road.transform.position = pos;
-            road.transform.localScale = scale;
-            road.GetComponent<Renderer>().sharedMaterial = roadMat;
 
-            // Center yellow stripe
-            var stripe = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            stripe.name = name + "_CenterStripe";
-            stripe.transform.SetParent(road.transform);
-            stripe.transform.localPosition = new Vector3(0, 0.55f, 0);
-            stripe.transform.localScale = scale.x > scale.z
-                ? new Vector3(1f, 0.2f, 0.04f)
-                : new Vector3(0.04f, 0.2f, 1f);
-            stripe.GetComponent<Renderer>().sharedMaterial = stripeMat;
-            var c = stripe.GetComponent<Collider>();
-            if (c) SafeDestroy(c);
+            var mf = road.AddComponent<MeshFilter>();
+            mf.sharedMesh = BuildTiledQuadMesh(width, length, 6.5f);
+            var mr = road.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = roadMat;
+            mr.receiveShadows = true;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            float majorLen = northSouth ? length : width;
+            float minorWidth = northSouth ? width : length;
+            float halfMinor = minorWidth * 0.5f;
+
+            // Crisp white edge shoulder lines
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float offset = side * (halfMinor - 0.35f);
+                var edge = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                edge.name = name + (side < 0 ? "_EdgeL" : "_EdgeR");
+                edge.transform.SetParent(road.transform, false);
+                edge.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                if (northSouth)
+                {
+                    edge.transform.localPosition = new Vector3(offset, 0.004f, 0f);
+                    edge.transform.localScale = new Vector3(0.14f, majorLen, 1f);
+                }
+                else
+                {
+                    edge.transform.localPosition = new Vector3(0f, 0.004f, offset);
+                    edge.transform.localScale = new Vector3(majorLen, 0.14f, 1f);
+                }
+                edge.GetComponent<Renderer>().sharedMaterial = edgeStripeMat;
+                SafeDestroy(edge.GetComponent<Collider>());
+            }
+
+            // Dashed yellow center markings (skip intersection interior on NS highway)
+            float step = 8.0f;
+            float dashLen = 3.2f;
+            int count = Mathf.FloorToInt(majorLen / step);
+            float start = -majorLen * 0.5f + step * 0.5f;
+            for (int i = 0; i < count; i++)
+            {
+                float d = start + i * step;
+                if (northSouth && Mathf.Abs(d - 50f) < 9f) continue; // Keep intersection clear
+
+                var dash = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                dash.name = $"{name}_Dash_{i}";
+                dash.transform.SetParent(road.transform, false);
+                dash.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                if (northSouth)
+                {
+                    dash.transform.localPosition = new Vector3(0f, 0.005f, d);
+                    dash.transform.localScale = new Vector3(0.18f, dashLen, 1f);
+                }
+                else
+                {
+                    dash.transform.localPosition = new Vector3(d, 0.005f, 0f);
+                    dash.transform.localScale = new Vector3(dashLen, 0.18f, 1f);
+                }
+                dash.GetComponent<Renderer>().sharedMaterial = centerStripeMat;
+                SafeDestroy(dash.GetComponent<Collider>());
+            }
         }
 
         private void BuildWorldProps()
         {
             var propsRoot = new GameObject("WorldProps");
-            var vis = HVW_VisualSystem.Instance;
-            var treeWoodMat   = CreateSafeMaterial("M_TreeWood", new Color(0.35f, 0.22f, 0.12f));
-            var treeLeavesMat = CreateSafeMaterial("M_TreeLeaves", new Color(0.18f, 0.45f, 0.15f));
-            var coneMat       = (vis != null && vis.constructionPropsPBR != null) ? vis.constructionPropsPBR : CreateSafeMaterial("M_Cone", new Color(1f, 0.45f, 0.05f));
-            var crateMat      = CreateSafeMaterial("M_Crate", new Color(0.6f, 0.45f, 0.25f));
 
-            // Trees along road with CapsuleCollider for physical collision
-            for (int i = -8; i <= 8; i++)
+            // Baked realistic environment prefabs (Assets/Resources/Environment/)
+            var oakPrefab      = Resources.Load<GameObject>("Environment/Oak_Tree");
+            var birchPrefab    = Resources.Load<GameObject>("Environment/Birch_Tree");
+            var barrierPrefab  = Resources.Load<GameObject>("Environment/concrete_barrier");
+            var barrelPrefab   = Resources.Load<GameObject>("Environment/Barrel_01");
+            var cratePrefab    = Resources.Load<GameObject>("Environment/wooden_crate_01");
+            var boulderPrefab  = Resources.Load<GameObject>("Environment/boulder_01");
+            var rockPrefab     = Resources.Load<GameObject>("Environment/rock_07");
+            var tyrePrefab     = Resources.Load<GameObject>("Environment/old_tyre");
+            var shrubAPrefab   = Resources.Load<GameObject>("Environment/shrub_02");
+            var shrubBPrefab   = Resources.Load<GameObject>("Environment/shrub_03");
+            var grassPrefab    = Resources.Load<GameObject>("Environment/grass_medium_01");
+
+            var treeWoodMat   = CreateSafeMaterial("M_TreeWood", new Color(0.32f, 0.22f, 0.13f), 0f, 0.1f);
+            var treeLeavesMat = CreateSafeMaterial("M_TreeLeaves", new Color(0.19f, 0.42f, 0.14f), 0f, 0.15f);
+
+            var rng = new System.Random(101);
+
+            // Roadside realistic Oak & Birch trees within the flat 280m highway corridor (z in [-125, 125])
+            for (int i = -5; i <= 5; i++)
             {
-                if (i == 0 || i == 1) continue;
-                CreateTree(propsRoot.transform, new Vector3(-12f, 0f, i * 22f), treeWoodMat, treeLeavesMat);
-                CreateTree(propsRoot.transform, new Vector3( 12f, 0f, i * 22f), treeWoodMat, treeLeavesMat);
+                if (i == 0 || i == 1 || i == 2) continue; // Keep intersection + spawn panorama open
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float xOff = side * (13.5f + (float)rng.NextDouble() * 3.5f);
+                    float zPos = i * 24f + ((float)rng.NextDouble() - 0.5f) * 4f;
+                    var treeP = ((i + side) % 2 == 0 && birchPrefab != null) ? birchPrefab : oakPrefab;
+                    if (treeP != null)
+                    {
+                        float yaw = (float)(rng.NextDouble() * 360.0);
+                        float scl = 0.85f + (float)rng.NextDouble() * 0.35f;
+                        SpawnGroundedProp(treeP, propsRoot.transform, $"Tree_Road_{i}_{side}",
+                            new Vector3(xOff, 0f, zPos), Quaternion.Euler(0f, yaw, 0f), scl, addCapsuleTrunkCollider: true);
+                    }
+                    else
+                    {
+                        CreateTree(propsRoot.transform, new Vector3(xOff, 0f, zPos), treeWoodMat, treeLeavesMat);
+                    }
+
+                    // Natural shrubs & tall grass tufts near tree bases
+                    var shP = (i % 2 == 0) ? shrubAPrefab : shrubBPrefab;
+                    if (shP != null)
+                    {
+                        SpawnGroundedProp(shP, propsRoot.transform, $"Shrub_Road_{i}_{side}",
+                            new Vector3(xOff + side * 1.4f, 0f, zPos + 1.2f), Quaternion.Euler(0f, yawRandom(rng), 0f), 1.0f, addBoxCollider: false);
+                    }
+                    if (grassPrefab != null)
+                    {
+                        SpawnGroundedProp(grassPrefab, propsRoot.transform, $"GrassClump_{i}_{side}",
+                            new Vector3(xOff - side * 1.6f, 0f, zPos - 0.8f), Quaternion.Euler(0f, yawRandom(rng), 0f), 1.15f, addBoxCollider: false);
+                    }
+                }
             }
 
-            // Construction cones around Construction Zone (with colliders)
+            // Cross-road perimeter trees + scenic background groves behind Farm/Quarry
+            Vector3[] groveSpots =
+            {
+                new Vector3( 88f, 0f, -68f), new Vector3( 90f, 0f, -45f), new Vector3( 89f, 0f, -20f),
+                new Vector3( 75f, 0f,   8f), new Vector3( 74f, 0f,  68f), new Vector3(-72f, 0f,  66f),
+                new Vector3(-76f, 0f, -25f), new Vector3(-48f, 0f, -45f), new Vector3( 25f, 0f,  84f),
+                new Vector3(-30f, 0f,  86f),
+            };
+            for (int i = 0; i < groveSpots.Length; i++)
+            {
+                var tp = (i % 2 == 0 || birchPrefab == null) ? oakPrefab : birchPrefab;
+                if (tp != null)
+                    SpawnGroundedProp(tp, propsRoot.transform, $"Tree_Grove_{i}", groveSpots[i], Quaternion.Euler(0f, i * 47f, 0f), 1.05f, addCapsuleTrunkCollider: true);
+            }
+
+            // 2. Construction Zone: Concrete Road Barriers, Fuel Barrels, Textured Dirt Mounds & Tyres
             for (int i = 0; i < 6; i++)
             {
-                var cone = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                cone.transform.SetParent(propsRoot.transform);
-                cone.transform.position = new Vector3(12f + i * 4f, 0.4f, 18f);
-                cone.transform.localScale = new Vector3(0.5f, 0.8f, 0.5f);
-                cone.GetComponent<Renderer>().sharedMaterial = coneMat;
-                var col = cone.GetComponent<CapsuleCollider>();
-                if (col == null) col = cone.AddComponent<CapsuleCollider>();
+                Vector3 bPos = new Vector3(11.5f + i * 3.8f, 0f, 16f);
+                if (barrierPrefab != null)
+                    SpawnGroundedProp(barrierPrefab, propsRoot.transform, $"Barrier_Constr_{i}", bPos, Quaternion.identity, 1.0f, addBoxCollider: true);
+            }
+            for (int i = 0; i < 5; i++)
+            {
+                Vector3 barrelPos = new Vector3(14f + (i % 3) * 1.2f, 0f, 22f + (i / 3) * 1.3f);
+                if (barrelPrefab != null)
+                    SpawnGroundedProp(barrelPrefab, propsRoot.transform, $"Barrel_Constr_{i}", barrelPos, Quaternion.Euler(0f, i * 37f, 0f), 1.0f, addCapsuleTrunkCollider: true);
+            }
+            if (tyrePrefab != null)
+            {
+                SpawnGroundedProp(tyrePrefab, propsRoot.transform, "Tyre_Constr_0", new Vector3(20f, 0f, 20f), Quaternion.Euler(0f, 25f, 0f), 1.1f, addBoxCollider: true);
+                SpawnGroundedProp(tyrePrefab, propsRoot.transform, "Tyre_Constr_1", new Vector3(21.1f, 0f, 20.5f), Quaternion.Euler(0f, 110f, 0f), 1.1f, addBoxCollider: true);
             }
 
-            // Dirt Mounds for Excavator & JCB (smooth, natural low-profile mounds)
-            var moundMat = LoadOrSafeMaterial("Assets/Materials/M_PBR_Mound.mat", "M_Mound", new Color(0.44f, 0.32f, 0.18f), 0.0f, 0.15f);
+            // Soil stockpiles cleanly inside Construction Zone (away from z=50 CrossRoad)
+            var moundMat = CreateDirtMoundMaterial();
             for (int i = 0; i < 3; i++)
             {
-                var mound = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                mound.transform.SetParent(propsRoot.transform);
-                mound.transform.position = new Vector3(28f + i * 8f, 0.25f, 40f + i * 5f);
-                mound.transform.localScale = new Vector3(4.5f, 1.0f, 4.5f);
-                mound.GetComponent<Renderer>().sharedMaterial = moundMat;
-                var col = mound.GetComponent<SphereCollider>();
-                if (col == null) col = mound.AddComponent<SphereCollider>();
+                if (boulderPrefab != null)
+                {
+                    Vector3 mPos = new Vector3(26f + i * 7.5f, 0f, 34f + (i % 2) * 4f);
+                    var mound = Instantiate(boulderPrefab, mPos, Quaternion.Euler(0f, i * 75f, 0f), propsRoot.transform);
+                    mound.name = $"EarthMound_{i}";
+                    mound.transform.localScale = new Vector3(2.2f, 0.72f, 2.0f);
+                    foreach (var r in mound.GetComponentsInChildren<Renderer>()) r.sharedMaterial = moundMat;
+                    mound.AddComponent<BoxCollider>();
+                }
             }
 
-            // Freight crates for Truck (with BoxCollider)
+            // 3. Quarry Zone: Real 3D Boulders & Rocks framed around perimeter
+            Vector3[] boulderSpots =
+            {
+                new Vector3(-38f, 0f, 22f), new Vector3(-44f, 0f, 38f), new Vector3(-24f, 0f, 44f),
+                new Vector3(-50f, 0f, 28f), new Vector3(-40f, 0f, 16f), new Vector3(-46f, 0f, 44f)
+            };
+            for (int i = 0; i < boulderSpots.Length; i++)
+            {
+                var rp = (i % 2 == 0 || rockPrefab == null) ? boulderPrefab : rockPrefab;
+                if (rp != null)
+                    SpawnGroundedProp(rp, propsRoot.transform, $"QuarryBoulder_{i}", boulderSpots[i], Quaternion.Euler(0f, i * 63f, 0f), 1.25f + (i % 3) * 0.35f, addBoxCollider: true);
+                if (shrubAPrefab != null && i % 2 == 0)
+                    SpawnGroundedProp(shrubAPrefab, propsRoot.transform, $"QuarryShrub_{i}", boulderSpots[i] + new Vector3(1.8f, 0f, -1.2f), Quaternion.Euler(0f, i * 40f, 0f), 0.9f);
+            }
+
+            // 4. Freight Crates near Truck Depot (real wooden_crate_01 models)
             for (int i = 0; i < 4; i++)
             {
-                var crate = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                crate.transform.SetParent(propsRoot.transform);
-                crate.transform.position = new Vector3(-18f, 1f + (i % 2) * 2f, -10f + (i / 2) * 2.5f);
-                crate.transform.localScale = new Vector3(2f, 2f, 2f);
-                crate.GetComponent<Renderer>().sharedMaterial = crateMat;
-                var col = crate.GetComponent<BoxCollider>();
-                if (col == null) col = crate.AddComponent<BoxCollider>();
+                Vector3 cPos = new Vector3(-18f - (i / 2) * 1.6f, 0f, -10f + (i % 2) * 1.6f);
+                if (cratePrefab != null)
+                {
+                    SpawnGroundedProp(cratePrefab, propsRoot.transform, $"FreightCrate_{i}", cPos, Quaternion.Euler(0f, i * 18f, 0f), 1.1f, addBoxCollider: true);
+                }
+            }
+        }
+
+        private static float yawRandom(System.Random rng) => (float)(rng.NextDouble() * 360.0);
+
+        private static Material CreateDirtMoundMaterial()
+        {
+            var mat = new Material(HVW_VisualSystem.GetSafeShader()) { name = "M_DirtMound_PBR" };
+            var diff = Resources.Load<Texture2D>("Terrain/dirt_diff_1k");
+            var nor  = Resources.Load<Texture2D>("Terrain/dirt_nor_1k");
+            if (diff != null && mat.HasProperty("_BaseMap"))
+            {
+                mat.SetTexture("_BaseMap", diff);
+                mat.SetTextureScale("_BaseMap", new Vector2(3f, 3f));
+                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white);
+            }
+            else if (mat.HasProperty("_BaseColor"))
+            {
+                mat.SetColor("_BaseColor", new Color(0.42f, 0.31f, 0.19f));
+            }
+            if (nor != null && mat.HasProperty("_BumpMap"))
+            {
+                mat.SetTexture("_BumpMap", nor);
+                mat.SetTextureScale("_BumpMap", new Vector2(3f, 3f));
+                mat.EnableKeyword("_NORMALMAP");
+            }
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0f);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.10f);
+            return mat;
+        }
+
+        private static void SpawnGroundedProp(GameObject prefab, Transform parent, string name, Vector3 worldPos, Quaternion rot, float scaleMultiplier,
+            bool addBoxCollider = false, bool addCapsuleTrunkCollider = false)
+        {
+            var inst = Instantiate(prefab, worldPos, rot, parent);
+            inst.name = name;
+            inst.transform.localScale = Vector3.one * scaleMultiplier;
+
+            float groundY = Terrain.activeTerrain != null
+                ? Terrain.activeTerrain.SampleHeight(worldPos) + Terrain.activeTerrain.transform.position.y
+                : 0f;
+
+            var rends = inst.GetComponentsInChildren<Renderer>();
+            if (rends.Length > 0)
+            {
+                Bounds b = rends[0].bounds;
+                for (int r = 1; r < rends.Length; r++) b.Encapsulate(rends[r].bounds);
+                float dy = groundY - b.min.y;
+                inst.transform.position += new Vector3(0f, dy, 0f);
+
+                if (addCapsuleTrunkCollider && inst.GetComponentInChildren<Collider>() == null)
+                {
+                    var cap = inst.AddComponent<CapsuleCollider>();
+                    Vector3 localCenter = inst.transform.InverseTransformPoint(b.center);
+                    Vector3 ext = b.size / Mathf.Max(0.01f, scaleMultiplier);
+                    cap.center = new Vector3(localCenter.x, ext.y * 0.5f, localCenter.z);
+                    cap.height = ext.y;
+                    cap.radius = Mathf.Clamp(Mathf.Min(ext.x, ext.z) * 0.18f, 0.25f, 0.65f);
+                }
+                else if (addBoxCollider && inst.GetComponentInChildren<Collider>() == null)
+                {
+                    var box = inst.AddComponent<BoxCollider>();
+                    Vector3 localCenter = inst.transform.InverseTransformPoint(b.center);
+                    box.center = localCenter;
+                    box.size = b.size / Mathf.Max(0.01f, scaleMultiplier);
+                }
             }
         }
 
@@ -961,17 +1220,26 @@ namespace HeavyVehiclesWorld.Systems
             cam.fieldOfView = 60f;
             cam.nearClipPlane = 0.3f;
             cam.farClipPlane = 1000f;
+            var mainUrp = camGo.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+            if (mainUrp != null)
+            {
+                mainUrp.antialiasing = UnityEngine.Rendering.Universal.AntialiasingMode.FastApproximateAntialiasing;
+                mainUrp.renderPostProcessing = true;
+            }
 
             // Setup Photo Camera on a separate GameObject.
-            // Camera must be added BEFORE HVW_PhotoCamera (RequireComponent order).
             var photoCamGo  = new GameObject("PhotoCamera");
-            var photoCam    = photoCamGo.AddComponent<Camera>();   // ← Camera first
+            var photoCam    = photoCamGo.AddComponent<Camera>();
             photoCam.enabled      = false;
             photoCam.clearFlags   = CameraClearFlags.Skybox;
-            photoCam.fieldOfView  = 55f;
+            photoCam.fieldOfView  = 52f;
             photoCam.nearClipPlane = 0.3f;
             photoCam.farClipPlane  = 1000f;
-            _photoCamera = photoCamGo.AddComponent<HVW_PhotoCamera>(); // ← then PhotoCamera
+            var photoUrp = photoCamGo.AddComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+            photoUrp.renderPostProcessing = true;
+            photoUrp.renderShadows = true;
+            photoUrp.antialiasing = UnityEngine.Rendering.Universal.AntialiasingMode.FastApproximateAntialiasing;
+            _photoCamera = photoCamGo.AddComponent<HVW_PhotoCamera>();
         }
 
         // ══════════════════════════════════════════════════════════════════════

@@ -27,9 +27,12 @@ namespace HeavyVehiclesWorld.Systems
     ///   2. If found: activates it, hides placeholder.
     ///   3. If not found: keeps placeholder, logs a warning to DiagnosticsOverlay.
     /// </summary>
+    [DefaultExecutionOrder(-200)]
     public class HVW_ModelLoader : MonoBehaviour
     {
         public static HVW_ModelLoader Instance { get; private set; }
+
+        private bool _loadedAll;
 
         private void Awake()
         {
@@ -39,14 +42,12 @@ namespace HeavyVehiclesWorld.Systems
 
         private void Start()
         {
-            // Defer one frame so all vehicles have spawned
-            StartCoroutine(LoadAllVehicleModels());
+            if (!_loadedAll) LoadAllVehicleModelsNow();
         }
 
-        private IEnumerator LoadAllVehicleModels()
+        public void LoadAllVehicleModelsNow()
         {
-            yield return null; // wait one frame
-
+            _loadedAll = true;
             var slots = FindObjectsByType<VehicleModelSlot>(FindObjectsSortMode.None);
             int loaded   = 0;
             int missing  = 0;
@@ -54,11 +55,12 @@ namespace HeavyVehiclesWorld.Systems
             foreach (var slot in slots)
             {
                 var root = slot.transform;
+                Transform modelSlotT = slot.modelSlot != null ? slot.modelSlot : root;
 
-                // Check if the Editor import helper already placed an ImportedModel child
-                var importedGo = root.Find("ImportedModel");
+                // Check if already placed in modelSlot or directly under root
+                var importedGo = modelSlotT.Find("ImportedModel") ?? root.Find("ImportedModel");
 
-                // If not found in hierarchy, try loading real model from Resources/Vehicles/
+                // If not found in hierarchy, load baked URP prefab from Resources/Vehicles/<Type>/vehicle_body
                 if (importedGo == null)
                 {
                     var ctrl = slot.GetComponent<VehicleController>();
@@ -68,7 +70,7 @@ namespace HeavyVehiclesWorld.Systems
                         var prefab = Resources.Load<GameObject>($"Vehicles/{vTypeStr}/vehicle_body");
                         if (prefab != null)
                         {
-                            var instance = Instantiate(prefab, root);
+                            var instance = Instantiate(prefab, modelSlotT);
                             instance.name = "ImportedModel";
                             FitModelToCollider(instance.transform, root, ctrl.vehicleType);
                             foreach (var col in instance.GetComponentsInChildren<Collider>())
@@ -83,13 +85,19 @@ namespace HeavyVehiclesWorld.Systems
 
                 if (importedGo != null)
                 {
+                    if (importedGo.parent != modelSlotT)
+                        importedGo.SetParent(modelSlotT, true);
+
                     importedGo.gameObject.SetActive(true);
 
-                    // Hide placeholder
+                    // Hide placeholder cleanly & ensure slot validates real model presence
                     if (slot.placeholderVisuals != null)
                         slot.placeholderVisuals.SetActive(false);
 
-                    // Bind wheels from imported model naming convention
+                    // Clear any leftover primitive placeholder renderers inside VehicleModelSlot
+                    slot.ValidateModelPresence();
+
+                    // Bind wheels from imported model naming convention (only if distinct clean wheel nodes exist)
                     BindImportedWheels(slot, importedGo);
 
                     loaded++;
@@ -109,31 +117,87 @@ namespace HeavyVehiclesWorld.Systems
 
         private static void FitModelToCollider(Transform modelT, Transform vehicleRoot, VehicleType vType)
         {
-            var box = vehicleRoot.GetComponent<BoxCollider>();
-            Vector3 targetSize = box != null ? box.size : new Vector3(2f, 1.5f, 4f);
+            // Ideal visual extents (width, height, length) per vehicle class
+            Vector3 desiredSize = vType switch
+            {
+                VehicleType.Car       => new Vector3(2.05f, 1.75f, 4.55f),
+                VehicleType.Truck     => new Vector3(2.75f, 3.45f, 8.60f),
+                VehicleType.Tractor   => new Vector3(2.35f, 2.95f, 4.40f),
+                VehicleType.JCB       => new Vector3(2.45f, 3.20f, 6.80f),
+                VehicleType.Excavator => new Vector3(2.15f, 2.70f, 4.30f),
+                VehicleType.Harvester => new Vector3(4.60f, 3.85f, 7.60f),
+                _                     => new Vector3(2.20f, 2.00f, 4.60f)
+            };
+
+            // Measure unrotated axis-aligned bounds so vehicles spawned at non-90° yaw (like Truck at -30°) don't shrink
+            Quaternion savedRootRot = vehicleRoot.rotation;
+            vehicleRoot.rotation = Quaternion.identity;
 
             modelT.localPosition = Vector3.zero;
             modelT.localRotation = Quaternion.identity;
             modelT.localScale    = Vector3.one;
 
-            var renderers = modelT.GetComponentsInChildren<Renderer>();
-            if (renderers.Length == 0) return;
+            var renderers = modelT.GetComponentsInChildren<Renderer>(true);
+            if (renderers.Length == 0)
+            {
+                vehicleRoot.rotation = savedRootRot;
+                return;
+            }
 
-            Bounds bounds = renderers[0].bounds;
-            foreach (var r in renderers) bounds.Encapsulate(r.bounds);
+            Bounds localBounds = new Bounds();
+            bool hasBounds = false;
+            Matrix4x4 rootInv = vehicleRoot.worldToLocalMatrix;
+            foreach (var r in renderers)
+            {
+                if (r is ParticleSystemRenderer) continue;
+                Bounds rb = r.bounds;
+                Vector3 c = rootInv.MultiplyPoint3x4(rb.center);
+                Bounds lb = new Bounds(c, rb.size);
+                if (!hasBounds) { localBounds = lb; hasBounds = true; }
+                else localBounds.Encapsulate(lb);
+            }
+            if (!hasBounds)
+            {
+                vehicleRoot.rotation = savedRootRot;
+                return;
+            }
 
-            Vector3 modelSize = bounds.size;
-            if (modelSize.x < 0.001f || modelSize.y < 0.001f || modelSize.z < 0.001f) return;
+            Vector3 modelSize = localBounds.size;
+            if (modelSize.x < 0.001f || modelSize.y < 0.001f || modelSize.z < 0.001f)
+            {
+                vehicleRoot.rotation = savedRootRot;
+                return;
+            }
 
-            float scaleX = targetSize.x / modelSize.x;
-            float scaleY = targetSize.y / modelSize.y;
-            float scaleZ = targetSize.z / modelSize.z;
-            float uniformScale = Mathf.Min(scaleX, Mathf.Min(scaleY, scaleZ));
+            // Preserve aspect ratio while matching realistic vehicle length & width
+            float scaleX = desiredSize.x / modelSize.x;
+            float scaleZ = desiredSize.z / modelSize.z;
+            float uniformScale = Mathf.Min(scaleX, scaleZ);
+            if (modelSize.y * uniformScale > desiredSize.y * 1.45f)
+                uniformScale = (desiredSize.y * 1.45f) / modelSize.y;
 
             modelT.localScale = Vector3.one * uniformScale;
 
-            Vector3 colliderCenter = box != null ? box.center : new Vector3(0, 0.75f, 0);
-            modelT.localPosition = colliderCenter - (bounds.center - vehicleRoot.position) * uniformScale;
+            // Compute exact local ground plane from WheelColliders so tires sit flush on asphalt/terrain
+            float tireBottomLocalY = -0.50f;
+            var wcs = vehicleRoot.GetComponentsInChildren<WheelCollider>(true);
+            if (wcs != null && wcs.Length > 0)
+            {
+                float lowest = float.MaxValue;
+                foreach (var wc in wcs)
+                {
+                    float wBottom = wc.transform.localPosition.y - wc.radius - wc.suspensionDistance * (1f - wc.suspensionSpring.targetPosition);
+                    if (wBottom < lowest) lowest = wBottom;
+                }
+                if (lowest < float.MaxValue) tireBottomLocalY = lowest + 0.02f;
+            }
+
+            float scaledMinY = localBounds.min.y * uniformScale;
+            float scaledCenterX = localBounds.center.x * uniformScale;
+            float scaledCenterZ = localBounds.center.z * uniformScale;
+
+            modelT.localPosition = new Vector3(-scaledCenterX, tireBottomLocalY - scaledMinY, -scaledCenterZ);
+            vehicleRoot.rotation = savedRootRot;
         }
 
         private static void ApplyURPMaterials(GameObject model, VehicleType vType)
@@ -157,9 +221,12 @@ namespace HeavyVehiclesWorld.Systems
                 var mats = r.sharedMaterials;
                 for (int i = 0; i < mats.Length; i++)
                 {
-                    if (mats[i] != null && mats[i].shader != null &&
-                        (mats[i].shader.name.Contains("Universal") || mats[i].shader.name.Contains("Lit")))
-                        continue;
+                    if (mats[i] != null && mats[i].shader != null && mats[i].shader.isSupported)
+                    {
+                        string sn = mats[i].shader.name;
+                        if (sn.Contains("Universal") || sn.Contains("Lit") || sn.Contains("glTF") || sn.Contains("Shader Graphs"))
+                            continue;
+                    }
 
                     var newMat = new Material(shader)
                     {

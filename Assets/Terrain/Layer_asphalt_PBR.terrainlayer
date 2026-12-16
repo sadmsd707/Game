@@ -6,15 +6,15 @@ TerrainLayer:
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_Name: Layer_asphalt_PBR
-  m_DiffuseTexture: {fileID: 2800000, guid: bb85b581277bda145a10a123c76646bb, type: 3}
+  m_Name: Layer_Asphalt_PBR
+  m_DiffuseTexture: {fileID: 2800000, guid: ca69ffcc481fffe4493783e6894d0a17, type: 3}
   m_NormalMapTexture: {fileID: 2800000, guid: 475700b5ebc43694dae62f7ddb42a31e, type: 3}
-  m_MaskMapTexture: {fileID: 2800000, guid: a61fbf60fe8f3ce4fac9f3128d7e2587, type: 3}
-  m_TileSize: {x: 10, y: 10}
+  m_MaskMapTexture: {fileID: 2800000, guid: af7287a2668ff2b4a84b3cbb2b7616a8, type: 3}
+  m_TileSize: {x: 8, y: 8}
   m_TileOffset: {x: 0, y: 0}
   m_Specular: {r: 0, g: 0, b: 0, a: 0}
-  m_Metallic: 0.05
-  m_Smoothness: 0.3
+  m_Metallic: 0.02
+  m_Smoothness: 1
   m_NormalScale: 1
   m_DiffuseRemapMin: {x: 0, y: 0, z: 0, w: 0}
   m_DiffuseRemapMax: {x: 1, y: 1, z: 1, w: 1}
