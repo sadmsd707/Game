@@ -2676,13 +2676,13 @@ namespace HeavyVehiclesWorld.Systems
         {
             if (_activeVehicle is JCBController jcb)
             {
-                if (idx == 1) jcb.SetLoaderBoomAngle(Mathf.Lerp(-10f, 45f, val01));
-                else jcb.SetLoaderBucketAngle(Mathf.Lerp(-35f, 45f, val01));
+                if (idx == 1) jcb.SetLoaderBoomAngle(Mathf.Lerp(8f, -38f, val01));
+                else jcb.SetLoaderBucketAngle(Mathf.Lerp(-28f, 45f, val01));
             }
             else if (_activeVehicle is ExcavatorController exc)
             {
-                float boom = idx == 1 ? Mathf.Lerp(-15f, 60f, val01) : exc.boomAngle;
-                float stick = idx == 2 ? Mathf.Lerp(-25f, 70f, val01) : exc.stickAngle;
+                float boom = idx == 1 ? Mathf.Lerp(24f, -24f, val01) : exc.boomAngle;
+                float stick = idx == 2 ? Mathf.Lerp(42f, -26f, val01) : exc.stickAngle;
                 exc.SetArmAngles(boom, stick, exc.bucketAngle);
             }
         }
@@ -2696,6 +2696,8 @@ namespace HeavyVehiclesWorld.Systems
             {
                 if (_hydLabel1 != null) _hydLabel1.text = _activeVehicle is JCBController ? "LOAD" : "BOOM";
                 if (_hydLabel2 != null) _hydLabel2.text = _activeVehicle is JCBController ? "BCKT" : "STCK";
+                if (_hydSlider1 != null) _hydSlider1.SetValueWithoutNotify(0.25f);
+                if (_hydSlider2 != null) _hydSlider2.SetValueWithoutNotify(0.35f);
             }
         }
 

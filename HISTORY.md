@@ -2048,3 +2048,21 @@ if (targetRb != null && h.collider.attachedRigidbody == targetRb) continue;
 
 ---
 
+### Change #55 | 2026-12-17 | Realistic JCB 3DX Rear Stabilizers, Curved Digging Buckets & Live Articulated Heavy Machinery Rigs
+
+**Files changed:**
+- `Assets/Editor/HVW_HeavyMachineryRigBuilder.cs` (NEW — replaced JCB's thin splayed GLB stabilizer struts and backwards/inverted rear backhoe bucket with a heavy Cast Sideshift H-Frame + vertical telescoping yellow/black hydraulic jack-legs + wide rubber-shoed stabilizer pads (`JCB_StabLeft`, `JCB_StabRight`), sculpted true C-curved dark wear-steel backhoe & excavator digging buckets with forged teeth, side cutters, H-links, chrome curl cylinders & hydraulic hoses, posed JCB's front loader in ground-clear carry posture with spill-guard & dark steel cutting teeth, and split Excavator's undercarriage from `Exc_CabinPivot` with exhaust muffler, air pre-cleaner, deck handrail, dozer blade lift cylinders, and hazard counterweight stripe)
+- `Assets/Editor/HVW_ModelImportHelper.cs` (MODIFIED — wired `HVW_HeavyMachineryRigBuilder.PrepareBeforeBounds` & `RigAndEnhanceAfterCenter` into `BakeVehiclePrefab`)
+- `Assets/Scripts/Systems/HVW_ModelLoader.cs` (MODIFIED — added `BindHeavyMachineryPivots` wiring `JCB_LoaderBoomPivot`, `JCB_LoaderBucketPivot`, `JCB_BackhoeSwingPivot`, `JCB_BackhoeBoomPivot`, `JCB_BackhoeDipperPivot`, `JCB_BackhoeBucketPivot`, `JCB_StabLeft`/`Right`, and `Exc_CabinPivot`, `Exc_BoomPivot`, `Exc_StickPivot`, `Exc_BucketPivot` onto `JCBController` and `ExcavatorController`, plus keeping Excavator `SeatedDriverVisual` parented to `Exc_CabinPivot` during slew)
+- `Assets/Scripts/Vehicles/JCBController.cs`, `ExcavatorController.cs` (MODIFIED — added manual front loader slider persistence `_useManualLoaderAngles`, negative-X carry/raise sign alignment, vertical telescoping stabilizer travel for `JCB_Stab*`, and zero-based rest pose angles matching baked pivots)
+- `Assets/Scripts/Systems/HVW_WorldInitializer.cs` & `HVW_VideoGameplaySystems.cs` (MODIFIED — aligned `ApplyHydraulicSlider` ranges for live `LOAD`/`BCKT`/`BOOM`/`STCK` control and tuned `SeatedDriver` interior cab seating alignment)
+- `Assets/Editor/HVW_ControlsVerification.cs` (MODIFIED — added `VerifyJCBAndExcavatorBakedRigs` validating baked JCB/Excavator pivots, curved bucket mesh geometry, removal of old deformed parts, and compact root bounding dimensions)
+- `Builds/Windows/HeavyVehiclesWorld.exe` & `Builds/Android/HeavyVehiclesWorld_v1.37-b7.apk` (REBUILT — `104,082,830` bytes signed APK)
+- `Builds/Screenshots/Step4_*.png` (UPDATED — 19 runtime screenshots verified cleanly)
+
+**What changed:**
+- Rebuilt JCB and Excavator buckets, rear stabilizer stand ("back stant"), hydraulic cylinders, and articulated hierarchies so both heavy machines match real construction machinery silhouettes and articulate live via HUD buttons & sliders.
+- Verified with `HVW_BatchAutomation.FullPipeline` (`BUILD_EXIT=0`), `HVW_ControlsVerification.RunAllChecks` (`VERIFY_EXIT=0`), and `HeavyVehiclesWorld.exe -hvwScreenshots` (`SCREENSHOT_EXIT=0`).
+
+---
+

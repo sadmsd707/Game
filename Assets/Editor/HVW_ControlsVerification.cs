@@ -681,10 +681,89 @@ namespace HeavyVehiclesWorld.Editor
 
             Debug.Log("[ControlsVerify] VerifyVideoGameplaySystems (Garage, Mill Weighbridge, Double Trailers, Furrows, Range, Driver) -> OK");
 
+            VerifyJCBAndExcavatorBakedRigs(failures);
+
             UnityEngine.Object.DestroyImmediate(tractorGo);
             UnityEngine.Object.DestroyImmediate(cropGo);
             UnityEngine.Object.DestroyImmediate(propsRoot);
             UnityEngine.Object.DestroyImmediate(ground);
+        }
+
+        private static void VerifyJCBAndExcavatorBakedRigs(List<string> failures)
+        {
+            var jcbPrefab = Resources.Load<GameObject>("Vehicles/JCB/vehicle_body");
+            if (jcbPrefab == null)
+            {
+                failures.Add("Baked JCB prefab missing at Resources/Vehicles/JCB/vehicle_body.");
+            }
+            else
+            {
+                var jcbGo = UnityEngine.Object.Instantiate(jcbPrefab);
+                string[] requiredJcb =
+                {
+                    "JCB_LoaderBoomPivot", "JCB_LoaderBucketPivot", "JCB_RearSideshiftHFrame",
+                    "JCB_StabLeft", "JCB_StabRight", "JCB_BackhoeSwingPivot",
+                    "JCB_BackhoeBoomPivot", "JCB_BackhoeDipperPivot", "JCB_BackhoeBucketPivot",
+                    "JCB_BackhoeBucket"
+                };
+                foreach (var n in requiredJcb)
+                {
+                    if (FindInHierarchy(jcbGo.transform, n) == null)
+                        failures.Add($"JCB baked rig missing required pivot/part: {n}");
+                }
+                if (FindInHierarchy(jcbGo.transform, "Rear stabilizer arm 1") != null)
+                    failures.Add("JCB baked rig still contains legacy skinny Rear stabilizer arm 1!");
+                if (FindInHierarchy(jcbGo.transform, "Rear digging bucket curved finite floor and back") != null)
+                    failures.Add("JCB baked rig still contains inverted legacy Rear digging bucket!");
+                var jcbB = GetRendererBounds(jcbGo);
+                if (jcbB.size.z > 10.5f || jcbB.size.y > 6.0f)
+                    failures.Add($"JCB baked rig bounds blown out (floating bucket/part!): size={jcbB.size}");
+                UnityEngine.Object.DestroyImmediate(jcbGo);
+            }
+
+            var excPrefab = Resources.Load<GameObject>("Vehicles/Excavator/vehicle_body");
+            if (excPrefab == null)
+            {
+                failures.Add("Baked Excavator prefab missing at Resources/Vehicles/Excavator/vehicle_body.");
+            }
+            else
+            {
+                var excGo = UnityEngine.Object.Instantiate(excPrefab);
+                string[] requiredExc = { "Exc_CabinPivot", "Exc_BoomPivot", "Exc_StickPivot", "Exc_BucketPivot", "Exc_RockBucket" };
+                foreach (var n in requiredExc)
+                {
+                    if (FindInHierarchy(excGo.transform, n) == null)
+                        failures.Add($"Excavator baked rig missing required pivot/part: {n}");
+                }
+                var shell = FindInHierarchy(excGo.transform, "Exc_RockBucket")?.Find("Bucket_CurvedShell");
+                var mf = shell != null ? shell.GetComponent<MeshFilter>() : null;
+                if (mf == null || mf.sharedMesh == null || mf.sharedMesh.vertexCount < 40)
+                    failures.Add("Excavator curved rock bucket shell mesh missing or invalid!");
+                if (FindInHierarchy(excGo.transform, "Excavator bucket curved floor segment") != null)
+                    failures.Add("Excavator baked rig still contains shallow pancake Excavator bucket!");
+                var excB = GetRendererBounds(excGo);
+                if (excB.size.z > 4.5f || excB.size.y > 4.0f)
+                    failures.Add($"Excavator baked rig bounds blown out (floating bucket/part!): size={excB.size}");
+                UnityEngine.Object.DestroyImmediate(excGo);
+            }
+            Debug.Log("[ControlsVerify] VerifyJCBAndExcavatorBakedRigs -> OK");
+        }
+
+        private static Bounds GetRendererBounds(GameObject go)
+        {
+            var rends = go.GetComponentsInChildren<Renderer>(true);
+            if (rends.Length == 0) return new Bounds();
+            Bounds b = rends[0].bounds;
+            for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
+            return b;
+        }
+
+        private static Transform FindInHierarchy(Transform root, string exactName)
+        {
+            if (root == null) return null;
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                if (t.name == exactName) return t;
+            return null;
         }
     }
 }

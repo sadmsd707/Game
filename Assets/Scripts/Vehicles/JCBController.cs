@@ -82,6 +82,12 @@ namespace HeavyVehiclesWorld.Vehicles
         public TerrainDeformer terrainDeformer;
         private bool _isPerformingDigCycle;
         private float _digCycleTimer;
+        private bool _useManualLoaderAngles;
+        private float _manualBoomTarget;
+        private float _manualBucketTarget;
+        private Vector3 _stabLeftBasePos;
+        private Vector3 _stabRightBasePos;
+        private bool _stabBaseCaptured;
 
         private void OnEnable()
         {
@@ -269,17 +275,22 @@ namespace HeavyVehiclesWorld.Vehicles
         // ── Front Loader API ───────────────────────────────────────────────
         public void ToggleFrontLoader()
         {
+            _useManualLoaderAngles = false;
             isLoaderRaised = !isLoaderRaised;
         }
 
         public void SetLoaderBoomAngle(float angle)
         {
-            loaderBoomAngle = Mathf.Clamp(angle, -10f, 45f);
+            _useManualLoaderAngles = true;
+            _manualBoomTarget = Mathf.Clamp(angle, -42f, 15f);
+            loaderBoomAngle = _manualBoomTarget;
         }
 
         public void SetLoaderBucketAngle(float angle)
         {
-            loaderBucketAngle = Mathf.Clamp(angle, -35f, 45f);
+            _useManualLoaderAngles = true;
+            _manualBucketTarget = Mathf.Clamp(angle, -35f, 50f);
+            loaderBucketAngle = _manualBucketTarget;
         }
 
         // ── Rear Backhoe & Digging API ─────────────────────────────────────
@@ -338,19 +349,46 @@ namespace HeavyVehiclesWorld.Vehicles
 
         public void UpdateStabilizers()
         {
+            if (!_stabBaseCaptured && (stabilizerLeft != null || stabilizerRight != null))
+            {
+                _stabBaseCaptured = true;
+                if (stabilizerLeft != null) _stabLeftBasePos = stabilizerLeft.localPosition;
+                if (stabilizerRight != null) _stabRightBasePos = stabilizerRight.localPosition;
+            }
+
             if (stabilizerLeft != null)
-                stabilizerLeft.localRotation = Quaternion.RotateTowards(stabilizerLeft.localRotation, _stabLeftTarget, stabSpeed * Time.fixedDeltaTime);
+            {
+                if (stabilizerLeft.name.StartsWith("JCB_Stab"))
+                {
+                    Vector3 targetPos = _stabLeftBasePos + new Vector3(0f, StabilizersDown ? -0.33f : 0f, 0f);
+                    stabilizerLeft.localPosition = Vector3.MoveTowards(stabilizerLeft.localPosition, targetPos, 1.2f * Time.fixedDeltaTime);
+                }
+                else
+                {
+                    stabilizerLeft.localRotation = Quaternion.RotateTowards(stabilizerLeft.localRotation, _stabLeftTarget, stabSpeed * Time.fixedDeltaTime);
+                }
+            }
 
             if (stabilizerRight != null)
-                stabilizerRight.localRotation = Quaternion.RotateTowards(stabilizerRight.localRotation, _stabRightTarget, stabSpeed * Time.fixedDeltaTime);
+            {
+                if (stabilizerRight.name.StartsWith("JCB_Stab"))
+                {
+                    Vector3 targetPos = _stabRightBasePos + new Vector3(0f, StabilizersDown ? -0.33f : 0f, 0f);
+                    stabilizerRight.localPosition = Vector3.MoveTowards(stabilizerRight.localPosition, targetPos, 1.2f * Time.fixedDeltaTime);
+                }
+                else
+                {
+                    stabilizerRight.localRotation = Quaternion.RotateTowards(stabilizerRight.localRotation, _stabRightTarget, stabSpeed * Time.fixedDeltaTime);
+                }
+            }
         }
 
         // ── Articulated Arms Update ────────────────────────────────────────
         public void UpdateArticulatedArms()
         {
-            // Front Loader target interpolation
-            float targetBoom = isLoaderRaised ? 35f : -5f;
-            float targetBucket = isLoaderRaised ? 25f : -15f;
+            // Front Loader target interpolation (negative X rotation lifts +Z forward loader boom UP cleanly)
+            float targetBoom = _useManualLoaderAngles ? _manualBoomTarget : (isLoaderRaised ? -34f : 0f);
+            float targetBucket = _useManualLoaderAngles ? _manualBucketTarget : (isLoaderRaised ? 18f : 0f);
             loaderBoomAngle = Mathf.MoveTowards(loaderBoomAngle, targetBoom, loaderSpeed * Time.fixedDeltaTime);
             loaderBucketAngle = Mathf.MoveTowards(loaderBucketAngle, targetBucket, loaderSpeed * Time.fixedDeltaTime);
 

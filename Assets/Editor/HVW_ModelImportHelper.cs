@@ -209,6 +209,7 @@ namespace HeavyVehiclesWorld.Editor
             }
 
             UpgradeAndSaveMaterials(bakeRoot, matDir, enableInstancing: true, doubleSidedFoliage: false, isVehicle: true, vType: vType);
+            HVW_HeavyMachineryRigBuilder.RigAndEnhanceAfterCenter(bakeRoot, modelChild, centeredBounds, vType, matDir);
             AddVehicleMechanicalDetails(bakeRoot, centeredBounds, vType, matDir);
 
             string prefabPath = $"{outDir}/vehicle_body.prefab";
@@ -400,6 +401,7 @@ namespace HeavyVehiclesWorld.Editor
 
         private static void PrepareVehicleGeometry(Transform modelRoot, VehicleType vType)
         {
+            HVW_HeavyMachineryRigBuilder.PrepareBeforeBounds(modelRoot, vType);
             if (vType == VehicleType.Car)
             {
                 // CarConcept.glb ships with front wheels turned for a static showcase pose; align straight along +Z

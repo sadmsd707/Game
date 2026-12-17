@@ -97,8 +97,9 @@ namespace HeavyVehiclesWorld.Systems
                     // Clear any leftover primitive placeholder renderers inside VehicleModelSlot
                     slot.ValidateModelPresence();
 
-                    // Bind wheels from imported model naming convention (only if distinct clean wheel nodes exist)
+                    // Bind wheels & heavy-machinery articulated arm/bucket/stabilizer pivots cleanly
                     BindImportedWheels(slot, importedGo);
+                    BindHeavyMachineryPivots(slot.GetComponent<VehicleController>(), importedGo);
 
                     loaded++;
                     Debug.Log($"[ModelLoader] {root.name}: real model active.");
@@ -282,6 +283,60 @@ namespace HeavyVehiclesWorld.Systems
                 if (fr) tractor.frontRightMesh = fr;
                 if (rl) tractor.rearLeftMesh   = rl;
                 if (rr) tractor.rearRightMesh  = rr;
+            }
+        }
+
+        private static void BindHeavyMachineryPivots(VehicleController ctrl, Transform modelRoot)
+        {
+            if (ctrl == null || modelRoot == null) return;
+
+            Transform FindExact(string nodeName)
+            {
+                foreach (var t in modelRoot.GetComponentsInChildren<Transform>(true))
+                    if (t.name == nodeName) return t;
+                return null;
+            }
+
+            if (ctrl is JCBController jcb)
+            {
+                var lBoom   = FindExact("JCB_LoaderBoomPivot");
+                var lBucket = FindExact("JCB_LoaderBucketPivot");
+                var swing   = FindExact("JCB_BackhoeSwingPivot");
+                var bBoom   = FindExact("JCB_BackhoeBoomPivot");
+                var bDip    = FindExact("JCB_BackhoeDipperPivot");
+                var bBucket = FindExact("JCB_BackhoeBucketPivot");
+                var bTip    = FindExact("JCB_BackhoeTip");
+                var sLeft   = FindExact("JCB_StabLeft");
+                var sRight  = FindExact("JCB_StabRight");
+
+                if (lBoom   != null) jcb.loaderBoomTransform    = lBoom;
+                if (lBucket != null) jcb.loaderBucketTransform  = lBucket;
+                if (swing   != null) jcb.backhoeSwingTransform  = swing;
+                if (bBoom   != null) jcb.backhoeBoomTransform   = bBoom;
+                if (bDip    != null) jcb.backhoeDipperTransform = bDip;
+                if (bBucket != null) jcb.backhoeBucketTransform = bBucket;
+                if (bTip    != null) jcb.backhoeBucketTip       = bTip;
+                if (sLeft   != null) jcb.stabilizerLeft         = sLeft;
+                if (sRight  != null) jcb.stabilizerRight        = sRight;
+            }
+            else if (ctrl is ExcavatorController exc)
+            {
+                var cabin  = FindExact("Exc_CabinPivot");
+                var boom   = FindExact("Exc_BoomPivot");
+                var stick  = FindExact("Exc_StickPivot");
+                var bucket = FindExact("Exc_BucketPivot");
+                var bTip   = FindExact("Exc_BucketTip");
+
+                if (cabin  != null) exc.cabinTransform  = cabin;
+                if (boom   != null) exc.boomTransform   = boom;
+                if (stick  != null) exc.stickTransform  = stick;
+                if (bucket != null) exc.bucketTransform = bucket;
+                if (bTip   != null) exc.bucketTip       = bTip;
+
+                // Ensure seated driver follows 360-degree cabin slew rotation
+                var drv = exc.transform.Find("SeatedDriverVisual");
+                if (drv != null && cabin != null)
+                    drv.SetParent(cabin, true);
             }
         }
 

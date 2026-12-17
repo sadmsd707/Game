@@ -460,8 +460,8 @@ namespace HeavyVehiclesWorld.Systems
             Vector3 seatPos = type switch
             {
                 VehicleType.Tractor   => new Vector3(0f, 1.22f, -0.36f),
-                VehicleType.JCB       => new Vector3(0f, 0.94f, -0.22f),
-                VehicleType.Excavator => attachParent != transform ? new Vector3(-0.32f, 0.50f, -0.20f) : new Vector3(-0.32f, 0.96f, -0.20f),
+                VehicleType.JCB       => new Vector3(0f, 0.88f, -0.22f),
+                VehicleType.Excavator => attachParent != transform ? new Vector3(-0.32f, 0.42f, -0.38f) : new Vector3(-0.32f, 0.88f, -0.38f),
                 _                     => new Vector3(0f, 1.15f, 0f)
             };
             _visualRoot.transform.localPosition = seatPos;

@@ -52,8 +52,8 @@ namespace HeavyVehiclesWorld.Vehicles
         [SerializeField] public HydraulicArm bucketArm;
 
         [Header("Excavator – Arm Angles")]
-        public float boomAngle = 10f;
-        public float stickAngle = 15f;
+        public float boomAngle = 0f;
+        public float stickAngle = 0f;
         public float bucketAngle = 0f;
         [SerializeField] private float armSpeed = 35f;
 
@@ -293,8 +293,8 @@ namespace HeavyVehiclesWorld.Vehicles
         // ── Articulated Arm & Digging Cycle ────────────────────────────────
         public void SetArmAngles(float b, float s, float bk)
         {
-            boomAngle   = Mathf.Clamp(b, -15f, 65f);
-            stickAngle  = Mathf.Clamp(s, -30f, 75f);
+            boomAngle   = Mathf.Clamp(b, -28f, 45f);
+            stickAngle  = Mathf.Clamp(s, -35f, 55f);
             bucketAngle = Mathf.Clamp(bk, -55f, 80f);
             if (boomArm != null) boomArm.SetTargetAngle(boomAngle);
             if (stickArm != null) stickArm.SetTargetAngle(stickAngle);
