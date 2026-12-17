@@ -119,7 +119,8 @@ namespace HeavyVehiclesWorld.Vehicles
         {
             if (!isOccupied || !engineRunning)
             {
-                ApplyBrakeTorque(idleBrakeTorque);
+                ParkIdleVehicle(handbrakeTorque);
+                UpdateWheelPoses();
                 return;
             }
 

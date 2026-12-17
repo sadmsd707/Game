@@ -20,9 +20,9 @@ namespace HeavyVehiclesWorld.Systems
         [Header("Lighting Settings")]
         [Tooltip("Target Directional Light for sun")]
         public Light sunLight;
-        public Color daylightColor = new Color(1.0f, 0.98f, 0.95f);
-        public float daylightIntensity = 1.0f;
-        public Vector3 sunAngles = new Vector3(48f, -32f, 0f);
+        public Color daylightColor = new Color(1.0f, 0.95f, 0.87f);
+        public float daylightIntensity = 1.85f;
+        public Vector3 sunAngles = new Vector3(36f, -42f, 0f);
 
         [Header("Skybox & Ambient")]
         public Material customSkyboxMaterial;
@@ -96,11 +96,11 @@ namespace HeavyVehiclesWorld.Systems
                 sunLight.intensity = daylightIntensity;
                 sunLight.transform.rotation = Quaternion.Euler(sunAngles);
 
-                // Calibrated Soft Shadows (avoid deprecated built-in shadowResolution call in URP)
+                // Calibrated Soft Shadows with tight ground tire contact
                 sunLight.shadows = LightShadows.Soft;
-                sunLight.shadowStrength = 0.82f;
-                sunLight.shadowBias = 0.04f;
-                sunLight.shadowNormalBias = 0.35f;
+                sunLight.shadowStrength = 0.88f;
+                sunLight.shadowBias = 0.008f;
+                sunLight.shadowNormalBias = 0.16f;
             }
 
             // Skybox setup: custom material -> Resources/Skybox -> HDRI panorama -> calibrated procedural sky
@@ -159,7 +159,9 @@ namespace HeavyVehiclesWorld.Systems
             if (hasRealSkybox)
             {
                 RenderSettings.ambientMode = AmbientMode.Skybox;
-                RenderSettings.ambientIntensity = 1.05f;
+                RenderSettings.ambientIntensity = 0.72f;
+                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
+                RenderSettings.reflectionIntensity = 1.05f;
                 if (Application.isPlaying) DynamicGI.UpdateEnvironment();
             }
             else
@@ -172,8 +174,8 @@ namespace HeavyVehiclesWorld.Systems
 
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = new Color(0.68f, 0.78f, 0.88f);
-            RenderSettings.fogDensity = 0.0008f;
+            RenderSettings.fogColor = new Color(0.68f, 0.78f, 0.89f);
+            RenderSettings.fogDensity = 0.0010f;
         }
 
         // ══════════════════════════════════════════════════════════════════════
@@ -477,10 +479,11 @@ namespace HeavyVehiclesWorld.Systems
                 PopulateGrassDetails(td);
 
                 targetTerrain.drawTreesAndFoliage = true;
-                targetTerrain.treeDistance = 600f;
-                targetTerrain.treeBillboardDistance = 180f;
-                targetTerrain.detailObjectDistance = 110f;
-                targetTerrain.detailObjectDensity = 0.85f;
+                targetTerrain.treeDistance = 650f;
+                targetTerrain.treeBillboardDistance = 220f;
+                targetTerrain.detailObjectDistance = 145f;
+                targetTerrain.detailObjectDensity = 1.0f;
+                targetTerrain.basemapDistance = 420f;
             }
         }
 
@@ -501,10 +504,10 @@ namespace HeavyVehiclesWorld.Systems
         {
             var defs = new[]
             {
-                new { res="Terrain/grass",   tile=new Vector2(10f,10f), smooth=0.14f, metal=0.00f, layerRef=(System.Action<TerrainLayer>)(l => grassLayer   = l) },
-                new { res="Terrain/dirt",    tile=new Vector2(8f,8f),   smooth=0.10f, metal=0.00f, layerRef=(System.Action<TerrainLayer>)(l => dirtLayer    = l) },
+                new { res="Terrain/grass",   tile=new Vector2(14f,14f), smooth=0.14f, metal=0.00f, layerRef=(System.Action<TerrainLayer>)(l => grassLayer   = l) },
+                new { res="Terrain/dirt",    tile=new Vector2(11f,11f), smooth=0.10f, metal=0.00f, layerRef=(System.Action<TerrainLayer>)(l => dirtLayer    = l) },
                 new { res="Terrain/asphalt", tile=new Vector2(8f,8f),   smooth=0.22f, metal=0.02f, layerRef=(System.Action<TerrainLayer>)(l => asphaltLayer = l) },
-                new { res="Terrain/rock",    tile=new Vector2(12f,12f), smooth=0.12f, metal=0.02f, layerRef=(System.Action<TerrainLayer>)(l => rockLayer    = l) },
+                new { res="Terrain/rock",    tile=new Vector2(16f,16f), smooth=0.12f, metal=0.02f, layerRef=(System.Action<TerrainLayer>)(l => rockLayer    = l) },
             };
 
             bool anyLoaded = false;
@@ -623,11 +626,11 @@ namespace HeavyVehiclesWorld.Systems
             float l = td.size.z;
             var rng = new System.Random(42);
 
-            for (int i = 0; i < 85; i++)
+            for (int i = 0; i < 360; i++)
             {
-                float wx = (float)(rng.NextDouble() * 580.0 - 290.0);
-                float wz = (float)(rng.NextDouble() * 580.0 - 290.0);
-                if (Mathf.Max(Mathf.Abs(wx), Mathf.Abs(wz)) < 146f) continue;
+                float wx = (float)(rng.NextDouble() * 640.0 - 320.0);
+                float wz = (float)(rng.NextDouble() * 640.0 - 320.0);
+                if (Mathf.Max(Mathf.Abs(wx), Mathf.Abs(wz)) < 144f) continue;
 
                 float normX = (wx + w * 0.5f) / w;
                 float normZ = (wz + l * 0.5f) / l;
@@ -959,17 +962,17 @@ namespace HeavyVehiclesWorld.Systems
             {
                 colorAdj = activeProfile.Add<ColorAdjustments>(true);
             }
-            colorAdj.postExposure.Override(0.05f);
-            colorAdj.contrast.Override(10.0f);
-            colorAdj.saturation.Override(8.0f);
+            colorAdj.postExposure.Override(0.06f);
+            colorAdj.contrast.Override(16.0f);
+            colorAdj.saturation.Override(11.0f);
 
             // 4. Subtle Vignette
             if (!activeProfile.TryGet<Vignette>(out var vignette))
             {
                 vignette = activeProfile.Add<Vignette>(true);
             }
-            vignette.intensity.Override(0.22f);
-            vignette.smoothness.Override(0.35f);
+            vignette.intensity.Override(0.18f);
+            vignette.smoothness.Override(0.40f);
         }
 
         // ══════════════════════════════════════════════════════════════════════
@@ -986,13 +989,16 @@ namespace HeavyVehiclesWorld.Systems
             var rp = rpGo.GetComponent<ReflectionProbe>();
             if (rp == null) rp = rpGo.AddComponent<ReflectionProbe>();
 
-            rp.transform.position = new Vector3(0f, 2.5f, 0f);
-            rp.size = new Vector3(400f, 100f, 400f);
+            rp.transform.position = new Vector3(0f, 3.0f, 0f);
+            rp.size = new Vector3(500f, 120f, 500f);
+            rp.resolution = 256;
+            rp.hdr = true;
             rp.boxProjection = true;
-            rp.intensity = 0.85f;
+            rp.intensity = 1.0f;
             rp.mode = ReflectionProbeMode.Realtime;
-            rp.refreshMode = ReflectionProbeRefreshMode.OnAwake;
+            rp.refreshMode = ReflectionProbeRefreshMode.ViaScripting;
             rp.clearFlags = ReflectionProbeClearFlags.Skybox;
+            rp.RenderProbe();
         }
 
         // ══════════════════════════════════════════════════════════════════════

@@ -114,6 +114,14 @@ namespace HeavyVehiclesWorld.Systems
             }
         }
 
+        private void Start()
+        {
+            // Refresh world ReflectionProbe once terrain, roads, skybox, and forests are all in place
+            var rpGo = GameObject.Find("ReflectionProbe_World");
+            var rp = rpGo != null ? rpGo.GetComponent<ReflectionProbe>() : null;
+            if (rp != null) rp.RenderProbe();
+        }
+
         private void Update()
         {
             HandleMobileInputSmoothing();
@@ -202,7 +210,7 @@ namespace HeavyVehiclesWorld.Systems
             BuildWorldProps();
         }
 
-        private static Material CreateSafeMaterial(string name, Color color, float metallic = 0.1f, float smoothness = 0.3f)
+        private static Material CreateSafeMaterial(string name, Color color, float metallic = 0.1f, float smoothness = 0.3f, Texture2D normalMap = null)
         {
             var mat = new Material(HVW_VisualSystem.GetSafeShader()) { name = name };
             var tex = HVW_VisualSystem.CreateProceduralTexture(color, 32);
@@ -213,6 +221,12 @@ namespace HeavyVehiclesWorld.Systems
             if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
             if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
             if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", smoothness);
+            if (normalMap != null && mat.HasProperty("_BumpMap"))
+            {
+                mat.SetTexture("_BumpMap", normalMap);
+                mat.SetFloat("_BumpScale", 0.35f);
+                mat.EnableKeyword("_NORMALMAP");
+            }
             return mat;
         }
 
@@ -537,6 +551,184 @@ namespace HeavyVehiclesWorld.Systems
                     SpawnGroundedProp(cratePrefab, propsRoot.transform, $"FreightCrate_{i}", cPos, Quaternion.Euler(0f, i * 18f, 0f), 1.1f, addBoxCollider: true);
                 }
             }
+
+            // 5. Highway Guardrails, Street Light Poles & Landmarks (Farm Barn/Silos + Construction Depot)
+            BuildRoadsideInfrastructure(propsRoot.transform);
+            BuildWorldLandmarks(propsRoot.transform);
+
+            // 6. Rich 3D Grass Tufts & Wild Shrubs scattered across embankments, pastures & ridges
+            var grassRng = new System.Random(777);
+            for (int i = 0; i < 240; i++)
+            {
+                float wx = (float)(grassRng.NextDouble() * 260.0 - 130.0);
+                float wz = (float)(grassRng.NextDouble() * 260.0 - 130.0);
+                if (Mathf.Abs(wx) < 9.5f || Mathf.Abs(wz - 50f) < 9.5f) continue; // Keep asphalt open
+                if (Mathf.Abs(wx - 45f) < 28f && Mathf.Abs(wz + 40f) < 26f) continue; // Keep wheat field neat
+                if (Mathf.Abs(wx - 28f) < 12f && Mathf.Abs(wz - 28f) < 12f) continue; // Keep JCB spawn clear
+                if (Mathf.Abs(wx + 28f) < 12f && Mathf.Abs(wz - 32f) < 12f) continue; // Keep Excavator clear
+                if (Mathf.Abs(wx + 18f) < 10f && Mathf.Abs(wz - 15f) < 10f) continue; // Keep Truck clear
+
+                GameObject gp = (i % 5 == 0 && shrubBPrefab != null) ? shrubBPrefab
+                              : (i % 9 == 0 && shrubAPrefab != null) ? shrubAPrefab
+                              : grassPrefab;
+                if (gp != null)
+                {
+                    float scl = gp == grassPrefab
+                        ? (1.65f + (float)grassRng.NextDouble() * 0.95f)
+                        : (0.90f + (float)grassRng.NextDouble() * 0.55f);
+                    SpawnGroundedProp(gp, propsRoot.transform, $"FoliagePatch_{i}",
+                        new Vector3(wx, 0f, wz), Quaternion.Euler(0f, yawRandom(grassRng), 0f), scl, addBoxCollider: false);
+                }
+            }
+        }
+
+        private static void BuildRoadsideInfrastructure(Transform parent)
+        {
+            var metalNor = Resources.Load<Texture2D>("PBR/PBR_BrushedMetal_Nor");
+            var steelRailMat = CreateSafeMaterial("M_Guardrail_Galv", new Color(0.56f, 0.59f, 0.63f), 0.85f, 0.62f, metalNor);
+            var darkPoleMat  = CreateSafeMaterial("M_LightPole_Dark", new Color(0.18f, 0.20f, 0.23f), 0.72f, 0.55f, metalNor);
+            var bulbGlowMat  = CreateSafeMaterial("M_StreetLamp_Glow", new Color(1.0f, 0.94f, 0.80f), 0.05f, 0.90f);
+            if (bulbGlowMat.HasProperty("_EmissionColor"))
+            {
+                bulbGlowMat.SetColor("_EmissionColor", new Color(1.0f, 0.92f, 0.75f) * 1.35f);
+                bulbGlowMat.EnableKeyword("_EMISSION");
+            }
+
+            // W-beam steel guardrails along outer segments of NS highway (away from crossroad & spawn bays)
+            float[] railCentersZ = { -96f, -68f, -40f, 76f, 104f };
+            foreach (float cz in railCentersZ)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float rx = side * 7.25f;
+                    var rail = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    rail.name = $"Guardrail_{side}_{cz:F0}";
+                    rail.transform.SetParent(parent, false);
+                    rail.transform.position = new Vector3(rx, 0.62f, cz);
+                    rail.transform.localScale = new Vector3(0.08f, 0.28f, 22f);
+                    rail.GetComponent<Renderer>().sharedMaterial = steelRailMat;
+
+                    for (int p = -2; p <= 2; p++)
+                    {
+                        var post = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                        post.name = $"RailPost_{side}_{cz:F0}_{p}";
+                        post.transform.SetParent(parent, false);
+                        post.transform.position = new Vector3(rx + side * 0.07f, 0.36f, cz + p * 5f);
+                        post.transform.localScale = new Vector3(0.10f, 0.72f, 0.12f);
+                        post.GetComponent<Renderer>().sharedMaterial = darkPoleMat;
+                        SafeDestroy(post.GetComponent<Collider>());
+                    }
+                }
+            }
+
+            // Tall highway light standards
+            float[] lampZ = { -92f, -52f, -20f, 24f, 68f, 108f };
+            foreach (float lz in lampZ)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float px = side * 7.65f;
+                    var pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                    pole.name = $"StreetLamp_{side}_{lz:F0}";
+                    pole.transform.SetParent(parent, false);
+                    pole.transform.position = new Vector3(px, 3.6f, lz);
+                    pole.transform.localScale = new Vector3(0.16f, 3.6f, 0.16f);
+                    pole.GetComponent<Renderer>().sharedMaterial = darkPoleMat;
+
+                    var arm = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    arm.name = $"LampArm_{side}_{lz:F0}";
+                    arm.transform.SetParent(parent, false);
+                    arm.transform.position = new Vector3(px - side * 0.9f, 7.1f, lz);
+                    arm.transform.localScale = new Vector3(2.0f, 0.10f, 0.12f);
+                    arm.GetComponent<Renderer>().sharedMaterial = darkPoleMat;
+                    SafeDestroy(arm.GetComponent<Collider>());
+
+                    var head = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    head.name = $"LampHead_{side}_{lz:F0}";
+                    head.transform.SetParent(parent, false);
+                    head.transform.position = new Vector3(px - side * 1.7f, 6.98f, lz);
+                    head.transform.localScale = new Vector3(0.55f, 0.12f, 0.30f);
+                    head.GetComponent<Renderer>().sharedMaterial = bulbGlowMat;
+                    SafeDestroy(head.GetComponent<Collider>());
+                }
+            }
+        }
+
+        private static void BuildWorldLandmarks(Transform parent)
+        {
+            var metalNor = Resources.Load<Texture2D>("PBR/PBR_BrushedMetal_Nor");
+            var woodTex  = Resources.Load<Texture2D>("Terrain/dirt_diff_1k");
+            var woodNor  = Resources.Load<Texture2D>("Terrain/dirt_nor_1k");
+            var barnRedMat   = CreateSafeMaterial("M_Barn_Red", new Color(0.56f, 0.16f, 0.12f), 0.08f, 0.32f, woodNor);
+            if (woodTex != null && barnRedMat.HasProperty("_BaseMap"))
+            {
+                barnRedMat.SetTexture("_BaseMap", woodTex);
+                barnRedMat.SetTextureScale("_BaseMap", new Vector2(4f, 2f));
+            }
+            var roofTinMat   = CreateSafeMaterial("M_Tin_Galv", new Color(0.62f, 0.65f, 0.68f), 0.86f, 0.62f, metalNor);
+            var cargoBlueMat = CreateSafeMaterial("M_Depot_Blue", new Color(0.14f, 0.30f, 0.50f), 0.45f, 0.52f, metalNor);
+            var darkTrimMat  = CreateSafeMaterial("M_Depot_Dark", new Color(0.16f, 0.18f, 0.20f), 0.65f, 0.45f, metalNor);
+
+            // Farm Barn + Twin Grain Silos behind Harvester/Wheat Field (SE quadrant)
+            var farmRoot = new GameObject("Landmark_FarmBarn");
+            farmRoot.transform.SetParent(parent, false);
+            farmRoot.transform.position = new Vector3(78f, 0f, -66f);
+
+            var barnBody = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            barnBody.transform.SetParent(farmRoot.transform, false);
+            barnBody.transform.localPosition = new Vector3(0f, 3.0f, 0f);
+            barnBody.transform.localScale = new Vector3(11f, 6.0f, 16f);
+            barnBody.GetComponent<Renderer>().sharedMaterial = barnRedMat;
+
+            var barnRoof = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            barnRoof.transform.SetParent(farmRoot.transform, false);
+            barnRoof.transform.localPosition = new Vector3(0f, 6.45f, 0f);
+            barnRoof.transform.localScale = new Vector3(12.0f, 1.1f, 16.8f);
+            barnRoof.GetComponent<Renderer>().sharedMaterial = roofTinMat;
+
+            var barnDoor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            barnDoor.transform.SetParent(farmRoot.transform, false);
+            barnDoor.transform.localPosition = new Vector3(-5.52f, 2.1f, 0f);
+            barnDoor.transform.localScale = new Vector3(0.18f, 4.2f, 5.2f);
+            barnDoor.GetComponent<Renderer>().sharedMaterial = darkTrimMat;
+            SafeDestroy(barnDoor.GetComponent<Collider>());
+
+            for (int s = 0; s < 2; s++)
+            {
+                var silo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                silo.name = $"GrainSilo_{s}";
+                silo.transform.SetParent(farmRoot.transform, false);
+                silo.transform.localPosition = new Vector3(-9.5f, 5.2f, -3.5f + s * 6.8f);
+                silo.transform.localScale = new Vector3(4.8f, 5.2f, 4.8f);
+                silo.GetComponent<Renderer>().sharedMaterial = roofTinMat;
+            }
+
+            // Construction Site Office Container + Steel Equipment Shelter behind JCB (NE quadrant)
+            var depotRoot = new GameObject("Landmark_ConstructionDepot");
+            depotRoot.transform.SetParent(parent, false);
+            depotRoot.transform.position = new Vector3(48f, 0f, 68f);
+
+            var container = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            container.transform.SetParent(depotRoot.transform, false);
+            container.transform.localPosition = new Vector3(0f, 1.4f, 0f);
+            container.transform.localScale = new Vector3(7.2f, 2.8f, 2.8f);
+            container.GetComponent<Renderer>().sharedMaterial = cargoBlueMat;
+
+            var canopy = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            canopy.transform.SetParent(depotRoot.transform, false);
+            canopy.transform.localPosition = new Vector3(-11f, 4.4f, 0f);
+            canopy.transform.localScale = new Vector3(9.5f, 0.35f, 7.5f);
+            canopy.GetComponent<Renderer>().sharedMaterial = roofTinMat;
+
+            for (int cx = -1; cx <= 1; cx += 2)
+            for (int cz = -1; cz <= 1; cz += 2)
+            {
+                var leg = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                leg.transform.SetParent(depotRoot.transform, false);
+                leg.transform.localPosition = new Vector3(-11f + cx * 4.2f, 2.2f, cz * 3.2f);
+                leg.transform.localScale = new Vector3(0.28f, 2.2f, 0.28f);
+                leg.GetComponent<Renderer>().sharedMaterial = darkTrimMat;
+            }
         }
 
         private static float yawRandom(System.Random rng) => (float)(rng.NextDouble() * 360.0);
@@ -788,8 +980,8 @@ namespace HeavyVehiclesWorld.Systems
             }
 
             ctrl.wheelColliders = wcs;
-            ctrl.engineRunning = true;
-            ctrl.isOccupied = true;
+            ctrl.engineRunning = false;
+            ctrl.isOccupied = false;
             ctrl.currentGear = GearState.Drive;
 
             if (ctrl is CarController cc)
@@ -1859,12 +2051,28 @@ namespace HeavyVehiclesWorld.Systems
         {
             if (vc == null) return;
 
-            // Safely park previously active vehicle
-            if (_activeVehicle != null && _activeVehicle != vc)
+            // Safely park and silence ALL other vehicles so only the driven vehicle runs
+            foreach (var v in _allVehicles)
             {
-                _activeVehicle.isOccupied = false;
-                _activeVehicle.throttleInput = 0f;
-                _activeVehicle.brakeInput = 0f;
+                if (v == null || v == vc) continue;
+                v.isOccupied = false;
+                v.engineRunning = false;
+                v.throttleInput = 0f;
+                v.brakeInput = 0f;
+                if (v.wheelColliders != null)
+                {
+                    foreach (var wc in v.wheelColliders)
+                    {
+                        if (wc == null) continue;
+                        wc.motorTorque = 0f;
+                        wc.steerAngle  = 0f;
+                        wc.brakeTorque = 15000f;
+                    }
+                }
+                foreach (var src in v.GetComponentsInChildren<AudioSource>())
+                {
+                    if (src != null && src.isPlaying) src.Stop();
+                }
             }
 
             _activeVehicle = vc;

@@ -86,7 +86,12 @@ namespace HeavyVehiclesWorld.Vehicles
 
         private void FixedUpdate()
         {
-            if (!engineRunning) return;
+            if (!isOccupied || !engineRunning)
+            {
+                LockTracks(handBrakeTorque);
+                if (rb != null) currentSpeed = rb.linearVelocity.magnitude * 3.6f;
+                return;
+            }
 
             ReadTrackInput();
             ApplyTrackTorques();
@@ -99,7 +104,7 @@ namespace HeavyVehiclesWorld.Vehicles
         protected override void Update()
         {
             base.Update();
-            UpdateEngineSound();
+            if (!isOccupied || !engineRunning) return;
             HandleManualCabinAndArm();
         }
 

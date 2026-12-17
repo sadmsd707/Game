@@ -96,7 +96,12 @@ namespace HeavyVehiclesWorld.Vehicles
 
         private void FixedUpdate()
         {
-            if (!engineRunning) return;
+            if (!isOccupied || !engineRunning)
+            {
+                ParkIdleVehicle(handBrakeTorque);
+                SyncWheelMeshes();
+                return;
+            }
             ApplyDriving();
             ApplySteering();
             ApplyAntiRoll(frontLeft, frontRight);
@@ -110,7 +115,7 @@ namespace HeavyVehiclesWorld.Vehicles
         protected override void Update()
         {
             base.Update();
-            UpdateEngineSound();
+            if (!isOccupied || !engineRunning) return;
             HandleExtras();
         }
 

@@ -140,8 +140,8 @@ namespace HeavyVehiclesWorld.Editor
             SetSerializedProperty(so, "m_AdditionalLightShadowsSupported", true);
             SetSerializedProperty(so, "m_RequireDepthTexture", addSSAO);
             SetSerializedProperty(so, "m_SupportsTerrainHoles", false);
-            SetSerializedProperty(so, "m_ShadowDepthBias", 1.15f);
-            SetSerializedProperty(so, "m_ShadowNormalBias", 1.15f);
+            SetSerializedProperty(so, "m_ShadowDepthBias", 0.55f);
+            SetSerializedProperty(so, "m_ShadowNormalBias", 0.55f);
             so.ApplyModifiedProperties();
 
             urpAsset.supportsHDR = hdr;
@@ -200,9 +200,9 @@ namespace HeavyVehiclesWorld.Editor
                         var settingsProp = ssaoSo.FindProperty("m_Settings");
                         if (settingsProp != null)
                         {
-                            SetRelative(settingsProp, "Intensity", 0.90f);
-                            SetRelative(settingsProp, "DirectLightingStrength", 0.15f);
-                            SetRelative(settingsProp, "Radius", 0.42f);
+                            SetRelative(settingsProp, "Intensity", 1.35f);
+                            SetRelative(settingsProp, "DirectLightingStrength", 0.25f);
+                            SetRelative(settingsProp, "Radius", 0.58f);
                             SetRelative(settingsProp, "Falloff", 100f);
                             SetRelative(settingsProp, "Samples", 1);
                             SetRelative(settingsProp, "Source", 0);        // Depth (avoids DepthNormals MSAA/Terrain artifacts)

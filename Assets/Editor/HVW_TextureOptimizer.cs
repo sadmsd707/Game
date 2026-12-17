@@ -9,7 +9,9 @@ namespace HeavyVehiclesWorld.Editor
     {
         private void OnPreprocessTexture()
         {
-            if (!assetPath.StartsWith("Assets/Textures") && !assetPath.StartsWith("Assets/Terrain"))
+            if (!assetPath.StartsWith("Assets/Textures") &&
+                !assetPath.StartsWith("Assets/Terrain") &&
+                !assetPath.StartsWith("Assets/Resources/PBR"))
                 return;
 
             var importer = (TextureImporter)assetImporter;
@@ -21,9 +23,9 @@ namespace HeavyVehiclesWorld.Editor
         [MenuItem("HeavyVehiclesWorld/Optimize All Textures (ASTC Android)")]
         public static void OptimizeAllExistingTextures()
         {
-            Debug.Log("[HVW_TextureOptimizer] Starting texture optimization across Assets/Textures and Assets/Terrain...");
+            Debug.Log("[HVW_TextureOptimizer] Starting texture optimization across Assets/Textures, Assets/Terrain, and Assets/Resources/PBR...");
 
-            string[] searchFolders = new string[] { "Assets/Textures", "Assets/Terrain" };
+            string[] searchFolders = new string[] { "Assets/Textures", "Assets/Terrain", "Assets/Resources/PBR" };
             string[] guids = AssetDatabase.FindAssets("t:Texture2D", searchFolders);
 
             int count = 0;
@@ -100,7 +102,7 @@ namespace HeavyVehiclesWorld.Editor
                 importer.sRGBTexture = !isLinearData;
             }
 
-            if (lower.Contains("terrain"))
+            if (lower.Contains("terrain") || lower.Contains("pbr"))
             {
                 importer.wrapMode = TextureWrapMode.Repeat;
                 importer.anisoLevel = 6;

@@ -252,14 +252,18 @@ namespace HeavyVehiclesWorld.Systems
             var ctrl = slot.GetComponent<VehicleController>();
             if (ctrl == null) return;
 
-            // Search for wheel transforms
-            Transform fl = FindChildByPattern(modelRoot, "wheel_fl", "wheelf_l", "front_left", "fl_wheel");
-            Transform fr = FindChildByPattern(modelRoot, "wheel_fr", "wheelf_r", "front_right", "fr_wheel");
-            Transform rl = FindChildByPattern(modelRoot, "wheel_rl", "wheelr_l", "rear_left",  "rl_wheel");
-            Transform rr = FindChildByPattern(modelRoot, "wheel_rr", "wheelr_r", "rear_right", "rr_wheel");
+            // Search for wheel transforms (exact node names first, e.g. WheelFrontL on CarConcept.glb)
+            Transform fl = FindExactOrPattern(modelRoot, "wheelfrontl", "wheel_fl", "wheelf_l", "front_left", "fl_wheel");
+            Transform fr = FindExactOrPattern(modelRoot, "wheelfrontr", "wheel_fr", "wheelf_r", "front_right", "fr_wheel");
+            Transform rl = FindExactOrPattern(modelRoot, "wheelrearl",  "wheel_rl", "wheelr_l", "rear_left",  "rl_wheel");
+            Transform rr = FindExactOrPattern(modelRoot, "wheelrearr",  "wheel_rr", "wheelr_r", "rear_right", "rr_wheel");
 
             if (ctrl is CarController car)
             {
+                AlignWheelColliderXZ(car.transform, car.frontLeft, fl);
+                AlignWheelColliderXZ(car.transform, car.frontRight, fr);
+                AlignWheelColliderXZ(car.transform, car.rearLeft, rl);
+                AlignWheelColliderXZ(car.transform, car.rearRight, rr);
                 if (fl) car.frontLeftMesh  = fl;
                 if (fr) car.frontRightMesh = fr;
                 if (rl) car.rearLeftMesh   = rl;
@@ -281,14 +285,32 @@ namespace HeavyVehiclesWorld.Systems
             }
         }
 
-        private Transform FindChildByPattern(Transform root, params string[] patterns)
+        private static void AlignWheelColliderXZ(Transform carRoot, WheelCollider wc, Transform mesh)
         {
-            foreach (Transform t in root.GetComponentsInChildren<Transform>(true))
+            if (carRoot == null || wc == null || mesh == null) return;
+            Vector3 localCenter = carRoot.InverseTransformPoint(mesh.position);
+            Vector3 wp = wc.transform.localPosition;
+            wc.transform.localPosition = new Vector3(localCenter.x, wp.y, localCenter.z);
+        }
+
+        private Transform FindExactOrPattern(Transform root, params string[] patterns)
+        {
+            var all = root.GetComponentsInChildren<Transform>(true);
+            foreach (var p in patterns)
             {
-                string nameLower = t.name.ToLower().Replace("-", "_").Replace(" ", "_");
+                string pl = p.ToLowerInvariant();
+                foreach (Transform t in all)
+                {
+                    if (t.name.ToLowerInvariant().Replace("-", "_").Replace(" ", "_") == pl)
+                        return t;
+                }
+            }
+            foreach (Transform t in all)
+            {
+                string nameLower = t.name.ToLowerInvariant().Replace("-", "_").Replace(" ", "_");
                 foreach (var p in patterns)
                 {
-                    if (nameLower.Contains(p.ToLower()))
+                    if (nameLower.Contains(p.ToLowerInvariant()))
                         return t;
                 }
             }

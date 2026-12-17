@@ -177,28 +177,39 @@ namespace HeavyVehiclesWorld.Editor
             Directory.CreateDirectory(matDir);
 
             var bakeRoot = new GameObject($"Vehicle_{vType}");
+            var yawPivot = new GameObject("YawPivot");
+            yawPivot.transform.SetParent(bakeRoot.transform, false);
+            float yaw = VehicleYawFixes.TryGetValue(vType, out float y) ? y : 0f;
+            yawPivot.transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
+            yawPivot.transform.localPosition = Vector3.zero;
+            yawPivot.transform.localScale = Vector3.one;
+
             var modelChild = (GameObject)PrefabUtility.InstantiatePrefab(srcGo);
             modelChild.name = "ModelRoot";
-            modelChild.transform.SetParent(bakeRoot.transform, false);
-
-            float yaw = VehicleYawFixes.TryGetValue(vType, out float y) ? y : 0f;
-            modelChild.transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
-            modelChild.transform.localPosition = Vector3.zero;
-            modelChild.transform.localScale = Vector3.one;
+            modelChild.transform.SetParent(yawPivot.transform, false);
 
             foreach (var col in modelChild.GetComponentsInChildren<Collider>(true))
                 Object.DestroyImmediate(col);
 
+            // Cleanup clumsy cylinder / pose artifacts before computing clean bounds
+            PrepareVehicleGeometry(modelChild.transform, vType);
+
             // Center in XZ and rest lowest point cleanly at local Y = 0
             var rends = modelChild.GetComponentsInChildren<Renderer>(true);
+            Bounds centeredBounds = new Bounds(Vector3.zero, Vector3.one);
             if (rends.Length > 0)
             {
                 Bounds b = rends[0].bounds;
                 for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
-                modelChild.transform.position = new Vector3(-b.center.x, -b.min.y, -b.center.z);
+                yawPivot.transform.position = new Vector3(-b.center.x, -b.min.y, -b.center.z);
+
+                Bounds cb = rends[0].bounds;
+                for (int i = 1; i < rends.Length; i++) cb.Encapsulate(rends[i].bounds);
+                centeredBounds = cb;
             }
 
-            UpgradeAndSaveMaterials(bakeRoot, matDir, enableInstancing: true, doubleSidedFoliage: false);
+            UpgradeAndSaveMaterials(bakeRoot, matDir, enableInstancing: true, doubleSidedFoliage: false, isVehicle: true, vType: vType);
+            AddVehicleMechanicalDetails(bakeRoot, centeredBounds, vType, matDir);
 
             string prefabPath = $"{outDir}/vehicle_body.prefab";
             if (AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath) != null)
@@ -207,7 +218,7 @@ namespace HeavyVehiclesWorld.Editor
             PrefabUtility.SaveAsPrefabAsset(bakeRoot, prefabPath);
             Object.DestroyImmediate(bakeRoot);
 
-            report.AppendLine($"✅ {vType}: Baked (+Z yaw={yaw}°) -> {prefabPath}");
+            report.AppendLine($"✅ {vType}: Baked URP Clearcoat + Details (+Z yaw={yaw}°) -> {prefabPath}");
             return true;
         }
 
@@ -387,9 +398,39 @@ namespace HeavyVehiclesWorld.Editor
             rootMr.receiveShadows = true;
         }
 
-        private static void UpgradeAndSaveMaterials(GameObject root, string matSaveDir, bool enableInstancing, bool doubleSidedFoliage)
+        private static void PrepareVehicleGeometry(Transform modelRoot, VehicleType vType)
+        {
+            if (vType == VehicleType.Car)
+            {
+                // CarConcept.glb ships with front wheels turned for a static showcase pose; align straight along +Z
+                foreach (var t in modelRoot.GetComponentsInChildren<Transform>(true))
+                {
+                    if (t.name == "WheelFrontL" || t.name == "WheelFrontR" ||
+                        t.name == "WheelRearL"  || t.name == "WheelRearR")
+                    {
+                        t.localRotation = Quaternion.identity;
+                    }
+                }
+            }
+            else if (vType == VehicleType.Harvester)
+            {
+                // Remove solid opaque white cylinder ("Slicey Bits") so we replace it with an open steel pick-up reel & cutter bar
+                foreach (var t in modelRoot.GetComponentsInChildren<Transform>(true))
+                {
+                    if (t.name == "Slicey Bits")
+                    {
+                        Object.DestroyImmediate(t.gameObject);
+                        break;
+                    }
+                }
+            }
+        }
+
+        private static void UpgradeAndSaveMaterials(GameObject root, string matSaveDir, bool enableInstancing, bool doubleSidedFoliage, bool isVehicle = false, VehicleType vType = VehicleType.Car)
         {
             var urpLit = Shader.Find("Universal Render Pipeline/Lit");
+            var tireNor = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Resources/PBR/PBR_TireRubber_Nor.png");
+            var metalNor = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Resources/PBR/PBR_BrushedMetal_Nor.png");
             var savedMap = new Dictionary<Material, Material>();
             int idx = 0;
 
@@ -414,19 +455,19 @@ namespace HeavyVehiclesWorld.Editor
 
                     Material outMat;
                     string shaderName = srcMat.shader != null ? srcMat.shader.name : "";
-                    bool isValidUrpOrGltf = shaderName.Contains("Universal Render Pipeline") || shaderName.Contains("glTF");
+                    bool isGltfShader = shaderName.Contains("glTF");
+                    bool isValidUrp = shaderName.Contains("Universal Render Pipeline");
 
-                    if (isValidUrpOrGltf)
+                    if (isVehicle || !isValidUrp)
                     {
-                        outMat = new Material(srcMat);
+                        outMat = new Material(urpLit);
+                        CopyPbrPropertiesToUrpLit(srcMat, outMat, isGltfShader);
+                        if (isVehicle)
+                            TuneVehicleUrpMaterial(outMat, srcMat.name, vType, tireNor, metalNor);
                     }
                     else
                     {
-                        outMat = new Material(urpLit);
-                        if (srcMat.HasProperty("_BaseColor")) outMat.SetColor("_BaseColor", srcMat.GetColor("_BaseColor"));
-                        else if (srcMat.HasProperty("_Color")) outMat.SetColor("_BaseColor", srcMat.GetColor("_Color"));
-                        if (srcMat.HasProperty("_BaseMap")) outMat.SetTexture("_BaseMap", srcMat.GetTexture("_BaseMap"));
-                        else if (srcMat.HasProperty("_MainTex")) outMat.SetTexture("_BaseMap", srcMat.GetTexture("_MainTex"));
+                        outMat = new Material(srcMat);
                     }
 
                     outMat.enableInstancing = enableInstancing;
@@ -446,6 +487,412 @@ namespace HeavyVehiclesWorld.Editor
                     idx++;
                 }
                 if (changed) r.sharedMaterials = mats;
+            }
+        }
+
+        private static void CopyPbrPropertiesToUrpLit(Material src, Material dst, bool fromGltf)
+        {
+            Color col = Color.white;
+            if (src.HasProperty("_BaseColor")) col = src.GetColor("_BaseColor");
+            else if (src.HasProperty("_Color")) col = src.GetColor("_Color");
+            else if (src.HasProperty("baseColorFactor")) col = src.GetColor("baseColorFactor");
+            dst.SetColor("_BaseColor", col);
+
+            Texture baseTex = GetFirstTex(src, "_BaseMap", "_MainTex", "baseColorTexture");
+            if (baseTex != null)
+            {
+                dst.SetTexture("_BaseMap", baseTex);
+                if (src.HasProperty("baseColorTexture"))
+                {
+                    dst.SetTextureScale("_BaseMap", src.GetTextureScale("baseColorTexture"));
+                    dst.SetTextureOffset("_BaseMap", src.GetTextureOffset("baseColorTexture"));
+                }
+                else if (src.HasProperty("_BaseMap"))
+                {
+                    dst.SetTextureScale("_BaseMap", src.GetTextureScale("_BaseMap"));
+                    dst.SetTextureOffset("_BaseMap", src.GetTextureOffset("_BaseMap"));
+                }
+            }
+
+            Texture norTex = GetFirstTex(src, "_BumpMap", "normalTexture");
+            if (norTex != null && dst.HasProperty("_BumpMap"))
+            {
+                dst.SetTexture("_BumpMap", norTex);
+                dst.EnableKeyword("_NORMALMAP");
+            }
+
+            float metallic = src.HasProperty("_Metallic") ? src.GetFloat("_Metallic")
+                           : (src.HasProperty("metallicFactor") ? src.GetFloat("metallicFactor") : 0.1f);
+            float smoothness = src.HasProperty("_Smoothness") ? src.GetFloat("_Smoothness")
+                             : (src.HasProperty("roughnessFactor") ? (1f - Mathf.Clamp01(src.GetFloat("roughnessFactor"))) : 0.5f);
+
+            dst.SetFloat("_Metallic", Mathf.Clamp01(metallic));
+            dst.SetFloat("_Smoothness", Mathf.Clamp01(smoothness));
+            if (dst.HasProperty("_SpecularHighlights")) dst.SetFloat("_SpecularHighlights", 1f);
+            if (dst.HasProperty("_EnvironmentReflections")) dst.SetFloat("_EnvironmentReflections", 1f);
+
+            if (fromGltf && col.a < 0.98f)
+            {
+                ConfigureTransparentGlassSurface(dst, col);
+            }
+        }
+
+        private static Texture GetFirstTex(Material mat, params string[] props)
+        {
+            foreach (var p in props)
+            {
+                if (mat.HasProperty(p))
+                {
+                    var t = mat.GetTexture(p);
+                    if (t != null) return t;
+                }
+            }
+            return null;
+        }
+
+        private static void ConfigureTransparentGlassSurface(Material mat, Color tint)
+        {
+            mat.SetFloat("_Surface", 1f);
+            mat.SetFloat("_Blend", 0f);
+            mat.SetFloat("_AlphaClip", 0f);
+            mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            mat.SetFloat("_ZWrite", 0f);
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.renderQueue = (int)RenderQueue.Transparent;
+            mat.SetColor("_BaseColor", tint);
+        }
+
+        private static void TuneVehicleUrpMaterial(Material mat, string matName, VehicleType vType, Texture2D tireNor, Texture2D metalNor)
+        {
+            string nl = (matName ?? "").ToLowerInvariant();
+
+            // 1. Cab glazing & glass -> Dark tinted sky-reflective automotive safety glass
+            if (nl.Contains("glass") || nl.Contains("glazing") || nl.Contains("windscreen") ||
+                nl.Contains("vidro") || nl.StartsWith("0.615686"))
+            {
+                mat.SetTexture("_BaseMap", null);
+                ConfigureTransparentGlassSurface(mat, new Color(0.05f, 0.08f, 0.12f, 0.44f));
+                mat.SetFloat("_Metallic", 0.20f);
+                mat.SetFloat("_Smoothness", 0.96f);
+                return;
+            }
+
+            // 2. Optical lamps / headlights / taillights / beacons
+            if (nl.Contains("tail") || nl.Contains("brake") && nl.Contains("light") || nl.Contains("ruby"))
+            {
+                mat.SetColor("_BaseColor", new Color(0.78f, 0.05f, 0.04f, 1f));
+                mat.SetFloat("_Metallic", 0.15f);
+                mat.SetFloat("_Smoothness", 0.95f);
+                mat.SetColor("_EmissionColor", new Color(0.65f, 0.04f, 0.02f));
+                mat.EnableKeyword("_EMISSION");
+                return;
+            }
+            if (nl.Contains("amber") || nl.Contains("signal"))
+            {
+                mat.SetColor("_BaseColor", new Color(0.95f, 0.52f, 0.04f, 1f));
+                mat.SetFloat("_Metallic", 0.10f);
+                mat.SetFloat("_Smoothness", 0.94f);
+                mat.SetColor("_EmissionColor", new Color(0.85f, 0.42f, 0.02f));
+                mat.EnableKeyword("_EMISSION");
+                return;
+            }
+            if (nl.Contains("lamp") || nl.Contains("headlight") || nl.Contains("lens"))
+            {
+                mat.SetColor("_BaseColor", new Color(0.92f, 0.95f, 1.0f, 1f));
+                mat.SetFloat("_Metallic", 0.15f);
+                mat.SetFloat("_Smoothness", 0.96f);
+                mat.SetColor("_EmissionColor", new Color(0.95f, 0.96f, 0.90f) * 1.1f);
+                mat.EnableKeyword("_EMISSION");
+                return;
+            }
+
+            // 3. Tires, tracks, heavy rubber -> rich dark carbon rubber + micro-tread normal
+            if (nl.Contains("tyre") || nl.Contains("tire") || nl.Contains("rubber") ||
+                (vType == VehicleType.Harvester && nl.StartsWith("0.039216")))
+            {
+                if (tireNor != null)
+                {
+                    mat.SetTexture("_BumpMap", tireNor);
+                    mat.SetTextureScale("_BumpMap", new Vector2(5f, 5f));
+                    mat.SetFloat("_BumpScale", 0.85f);
+                    mat.EnableKeyword("_NORMALMAP");
+                }
+                if (mat.GetTexture("_BaseMap") == null)
+                    mat.SetColor("_BaseColor", new Color(0.11f, 0.115f, 0.125f, 1f));
+                mat.SetFloat("_Metallic", 0.02f);
+                mat.SetFloat("_Smoothness", 0.28f);
+                return;
+            }
+
+            // 4. Polished chrome, pistons, alloy rims, discs, brass
+            if (nl.Contains("chrome") || nl.Contains("piston") || nl.Contains("polished") ||
+                nl.Contains("aluminium") || nl.Contains("aluminum") || nl.Contains("rim") ||
+                nl.Contains("disc") || nl.Contains("brass") ||
+                (vType == VehicleType.Harvester && (nl.StartsWith("0.901961") || nl.StartsWith("0.701961"))))
+            {
+                if (metalNor != null)
+                {
+                    mat.SetTexture("_BumpMap", metalNor);
+                    mat.SetFloat("_BumpScale", 0.14f);
+                    mat.EnableKeyword("_NORMALMAP");
+                }
+                if (vType == VehicleType.Harvester && nl.StartsWith("0.901961"))
+                    mat.SetColor("_BaseColor", new Color(0.76f, 0.78f, 0.80f, 1f)); // Harvester steel hub caps
+                mat.SetFloat("_Metallic", 0.92f);
+                mat.SetFloat("_Smoothness", 0.88f);
+                return;
+            }
+
+            // 5. Harvester Body cleanup (replace flat cartoon decal with deep glossy industrial metallic harvest gold)
+            if (vType == VehicleType.Harvester && nl == "body")
+            {
+                mat.SetTexture("_BaseMap", null);
+                mat.SetColor("_BaseColor", new Color(0.84f, 0.54f, 0.05f, 1f));
+                mat.SetFloat("_Metallic", 0.38f);
+                mat.SetFloat("_Smoothness", 0.80f);
+                EnableClearCoat(mat, 1.0f, 0.92f);
+                if (metalNor != null)
+                {
+                    mat.SetTexture("_BumpMap", metalNor);
+                    mat.SetFloat("_BumpScale", 0.08f);
+                    mat.EnableKeyword("_NORMALMAP");
+                }
+                return;
+            }
+
+            // 6. Painted automotive & heavy equipment bodywork -> Clearcoat metallic gloss!
+            if (nl.Contains("paint") || nl.Contains("carmine") || nl.Contains("ochre") ||
+                nl.Contains("cab") || nl.Contains("steel body") || nl.Contains("green") || nl.Contains("panel"))
+            {
+                if (vType == VehicleType.Truck && nl.Contains("cab"))
+                    mat.SetColor("_BaseColor", new Color(0.85f, 0.87f, 0.90f, 1f));
+
+                mat.SetFloat("_Metallic", Mathf.Max(mat.GetFloat("_Metallic"), 0.32f));
+                mat.SetFloat("_Smoothness", Mathf.Max(mat.GetFloat("_Smoothness"), 0.76f));
+                EnableClearCoat(mat, 1.0f, 0.92f);
+                if (metalNor != null)
+                {
+                    mat.SetTexture("_BumpMap", metalNor);
+                    mat.SetFloat("_BumpScale", 0.06f);
+                    mat.EnableKeyword("_NORMALMAP");
+                }
+            }
+        }
+
+        private static void EnableClearCoat(Material mat, float mask, float smoothness)
+        {
+            if (mat.HasProperty("_ClearCoat")) mat.SetFloat("_ClearCoat", 1f);
+            if (mat.HasProperty("_ClearCoatMask")) mat.SetFloat("_ClearCoatMask", mask);
+            if (mat.HasProperty("_ClearCoatSmoothness")) mat.SetFloat("_ClearCoatSmoothness", smoothness);
+            mat.EnableKeyword("_CLEARCOAT");
+        }
+
+        private static void AddVehicleMechanicalDetails(GameObject bakeRoot, Bounds b, VehicleType vType, string matDir)
+        {
+            if (vType != VehicleType.Truck && vType != VehicleType.Tractor && vType != VehicleType.Harvester)
+                return;
+
+            var darkSteel  = CreateSavedDetailMat(matDir, "Detail_DarkSteel",  new Color(0.11f, 0.12f, 0.14f), 0.78f, 0.48f, Color.black);
+            var chrome     = CreateSavedDetailMat(matDir, "Detail_Chrome",     new Color(0.82f, 0.85f, 0.89f), 0.96f, 0.94f, Color.black);
+            var ledWhite   = CreateSavedDetailMat(matDir, "Detail_LEDWhite",   new Color(0.95f, 0.98f, 1.00f), 0.15f, 0.95f, new Color(1.0f, 0.98f, 0.90f) * 1.4f);
+            var amberGlow  = CreateSavedDetailMat(matDir, "Detail_AmberGlow",  new Color(0.98f, 0.56f, 0.04f), 0.10f, 0.94f, new Color(1.0f, 0.52f, 0.02f) * 1.4f);
+            var rubyRed    = CreateSavedDetailMat(matDir, "Detail_RubyRed",    new Color(0.75f, 0.05f, 0.04f), 0.15f, 0.94f, new Color(0.70f, 0.03f, 0.02f));
+
+            var detailGroup = new GameObject($"{vType}_DetailUpgrade");
+            detailGroup.transform.SetParent(bakeRoot.transform, false);
+
+            if (vType == VehicleType.Truck)
+            {
+                float frontZ = b.max.z;
+                float rearZ  = b.min.z;
+                float cabW   = Mathf.Min(2.4f, b.size.x * 0.92f);
+
+                // Recessed matte-black radiator grille backing + 5 horizontal brushed chrome louvers
+                SpawnDetailPart(PrimitiveType.Cube, "Grille_Frame", detailGroup.transform,
+                    new Vector3(0f, 1.48f, frontZ + 0.01f), new Vector3(cabW * 0.74f, 0.62f, 0.06f), Vector3.zero, darkSteel);
+                for (int s = 0; s < 5; s++)
+                {
+                    SpawnDetailPart(PrimitiveType.Cube, $"Grille_Slat_{s}", detailGroup.transform,
+                        new Vector3(0f, 1.24f + s * 0.12f, frontZ + 0.045f), new Vector3(cabW * 0.68f, 0.035f, 0.03f), Vector3.zero, chrome);
+                }
+                // Center truck emblem badge
+                SpawnDetailPart(PrimitiveType.Cube, "Grille_Emblem", detailGroup.transform,
+                    new Vector3(0f, 1.60f, frontZ + 0.065f), new Vector3(0.28f, 0.10f, 0.03f), Vector3.zero, chrome);
+
+                // Quad LED Headlights + Amber corner indicators
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float hx = side * cabW * 0.40f;
+                    SpawnDetailPart(PrimitiveType.Cube, $"Headlight_Housing_{side}", detailGroup.transform,
+                        new Vector3(hx, 1.22f, frontZ + 0.01f), new Vector3(0.32f, 0.18f, 0.06f), Vector3.zero, darkSteel);
+                    SpawnDetailPart(PrimitiveType.Cube, $"Headlight_LED_{side}", detailGroup.transform,
+                        new Vector3(hx - side * 0.04f, 1.22f, frontZ + 0.042f), new Vector3(0.20f, 0.12f, 0.02f), Vector3.zero, ledWhite);
+                    SpawnDetailPart(PrimitiveType.Cube, $"TurnMarker_{side}", detailGroup.transform,
+                        new Vector3(hx + side * 0.11f, 1.22f, frontZ + 0.042f), new Vector3(0.06f, 0.12f, 0.02f), Vector3.zero, amberGlow);
+
+                    // Exterior side mirrors on chrome arms
+                    SpawnDetailPart(PrimitiveType.Cube, $"Mirror_Arm_{side}", detailGroup.transform,
+                        new Vector3(side * (cabW * 0.56f), 2.52f, frontZ - 0.55f), new Vector3(0.26f, 0.04f, 0.04f), Vector3.zero, darkSteel);
+                    SpawnDetailPart(PrimitiveType.Cube, $"Mirror_Head_{side}", detailGroup.transform,
+                        new Vector3(side * (cabW * 0.65f), 2.46f, frontZ - 0.55f), new Vector3(0.08f, 0.34f, 0.16f), Vector3.zero, darkSteel);
+
+                    // Vertical chrome exhaust stacks behind cab
+                    SpawnDetailPart(PrimitiveType.Cylinder, $"Exhaust_Stack_{side}", detailGroup.transform,
+                        new Vector3(side * (cabW * 0.48f), 2.45f, frontZ - 2.38f), new Vector3(0.11f, 1.15f, 0.11f), Vector3.zero, chrome);
+
+                    // Rooftop Amber Beacons
+                    SpawnDetailPart(PrimitiveType.Cylinder, $"Roof_Beacon_{side}", detailGroup.transform,
+                        new Vector3(side * 0.72f, b.max.y + 0.08f, frontZ - 0.85f), new Vector3(0.16f, 0.08f, 0.16f), Vector3.zero, amberGlow);
+
+                    // Rear Tail Lights
+                    SpawnDetailPart(PrimitiveType.Cube, $"TailLight_{side}", detailGroup.transform,
+                        new Vector3(side * 0.88f, 0.92f, rearZ - 0.02f), new Vector3(0.42f, 0.14f, 0.05f), Vector3.zero, rubyRed);
+                }
+
+                // Cab sun visor above windshield & cylindrical aluminum saddle fuel tank
+                SpawnDetailPart(PrimitiveType.Cube, "Cab_SunVisor", detailGroup.transform,
+                    new Vector3(0f, b.max.y - 0.30f, frontZ + 0.08f), new Vector3(cabW * 1.01f, 0.12f, 0.18f), new Vector3(14f, 0f, 0f), darkSteel);
+                SpawnDetailPart(PrimitiveType.Cylinder, "Fuel_Tank_L", detailGroup.transform,
+                    new Vector3(-cabW * 0.47f, 0.72f, frontZ - 3.35f), new Vector3(0.42f, 0.75f, 0.42f), new Vector3(90f, 0f, 0f), chrome);
+            }
+            else if (vType == VehicleType.Tractor)
+            {
+                float frontZ = b.max.z - 0.35f;
+                // Slatted black radiator grille on hood nose + silver trim + twin headlights
+                SpawnDetailPart(PrimitiveType.Cube, "Hood_Grille", detailGroup.transform,
+                    new Vector3(0f, 1.52f, frontZ + 0.02f), new Vector3(0.84f, 0.62f, 0.06f), Vector3.zero, darkSteel);
+                for (int s = 0; s < 4; s++)
+                {
+                    SpawnDetailPart(PrimitiveType.Cube, $"Hood_Slat_{s}", detailGroup.transform,
+                        new Vector3(0f, 1.32f + s * 0.13f, frontZ + 0.05f), new Vector3(0.76f, 0.03f, 0.02f), Vector3.zero, chrome);
+                }
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    SpawnDetailPart(PrimitiveType.Sphere, $"Tractor_Headlight_{side}", detailGroup.transform,
+                        new Vector3(side * 0.34f, 1.24f, frontZ + 0.05f), new Vector3(0.18f, 0.14f, 0.10f), Vector3.zero, ledWhite);
+                    SpawnDetailPart(PrimitiveType.Cube, $"Cab_WorkLight_F_{side}", detailGroup.transform,
+                        new Vector3(side * 0.54f, 2.86f, -0.58f), new Vector3(0.16f, 0.10f, 0.08f), Vector3.zero, ledWhite);
+                }
+                // Cast-iron front suitcase ballast weight stack on front bracket
+                for (int w = 0; w < 6; w++)
+                {
+                    float wx = (w - 2.5f) * 0.12f;
+                    SpawnDetailPart(PrimitiveType.Cube, $"Ballast_Weight_{w}", detailGroup.transform,
+                        new Vector3(wx, 0.92f, b.max.z - 0.10f), new Vector3(0.095f, 0.42f, 0.34f), Vector3.zero, darkSteel);
+                }
+                // Vertical exhaust stack + muffler shield right beside cab A-pillar & rooftop amber beacon
+                SpawnDetailPart(PrimitiveType.Cylinder, "Exhaust_Pipe", detailGroup.transform,
+                    new Vector3(0.56f, 2.15f, -0.35f), new Vector3(0.09f, 0.65f, 0.09f), Vector3.zero, chrome);
+                SpawnDetailPart(PrimitiveType.Cylinder, "Exhaust_Shield", detailGroup.transform,
+                    new Vector3(0.56f, 1.95f, -0.35f), new Vector3(0.14f, 0.34f, 0.14f), Vector3.zero, darkSteel);
+                SpawnDetailPart(PrimitiveType.Cylinder, "Roof_AmberBeacon", detailGroup.transform,
+                    new Vector3(0f, 2.98f, -1.25f), new Vector3(0.16f, 0.09f, 0.16f), Vector3.zero, amberGlow);
+            }
+            else if (vType == VehicleType.Harvester)
+            {
+                var harvGold = CreateSavedDetailMat(matDir, "Detail_HarvGold", new Color(0.84f, 0.54f, 0.05f), 0.38f, 0.80f, Color.black);
+                float headerW = Mathf.Max(4.2f, b.size.x * 1.10f);
+                float headerZ = b.max.z - 0.45f;
+
+                // Engineered Combine Cutter Deck + Auger Trough + 16 Sickle Guards + Open 6-Bat Spoked Reel
+                SpawnDetailPart(PrimitiveType.Cube, "Header_BackPlate", detailGroup.transform,
+                    new Vector3(0f, 0.62f, headerZ - 0.15f), new Vector3(headerW, 0.58f, 0.14f), Vector3.zero, darkSteel);
+                SpawnDetailPart(PrimitiveType.Cube, "Header_CutterFloor", detailGroup.transform,
+                    new Vector3(0f, 0.30f, headerZ + 0.16f), new Vector3(headerW, 0.09f, 0.72f), Vector3.zero, darkSteel);
+                SpawnDetailPart(PrimitiveType.Cylinder, "Header_AugerTube", detailGroup.transform,
+                    new Vector3(0f, 0.58f, headerZ + 0.02f), new Vector3(0.32f, headerW * 0.47f, 0.32f), new Vector3(0f, 0f, 90f), chrome);
+
+                // Pointed steel sickle guards across front cutting knife bar
+                int guardCount = 16;
+                for (int g = 0; g < guardCount; g++)
+                {
+                    float gx = Mathf.Lerp(-headerW * 0.47f, headerW * 0.47f, (float)g / (guardCount - 1));
+                    SpawnDetailPart(PrimitiveType.Cube, $"Sickle_Guard_{g}", detailGroup.transform,
+                        new Vector3(gx, 0.27f, headerZ + 0.54f), new Vector3(0.055f, 0.04f, 0.24f), new Vector3(0f, 45f, 0f), chrome);
+                }
+
+                // Side yellow crop dividers
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    SpawnDetailPart(PrimitiveType.Cube, $"Crop_Divider_{side}", detailGroup.transform,
+                        new Vector3(side * (headerW * 0.50f), 0.44f, headerZ + 0.32f), new Vector3(0.14f, 0.36f, 1.05f), new Vector3(12f, 0f, 0f), harvGold);
+                    SpawnDetailPart(PrimitiveType.Cube, $"Header_SupportArm_{side}", detailGroup.transform,
+                        new Vector3(side * (headerW * 0.48f), 0.88f, headerZ + 0.18f), new Vector3(0.09f, 0.09f, 0.85f), new Vector3(-22f, 0f, 0f), harvGold);
+                }
+
+                // Open 6-Bat Spoked Steel Pick-up Reel (replaces old white marshmallow cylinder cleanly!)
+                float reelY = 0.96f;
+                float reelZ = headerZ + 0.36f;
+                float reelR = 0.38f;
+                SpawnDetailPart(PrimitiveType.Cylinder, "Reel_MainAxle", detailGroup.transform,
+                    new Vector3(0f, reelY, reelZ), new Vector3(0.11f, headerW * 0.49f, 0.11f), new Vector3(0f, 0f, 90f), darkSteel);
+
+                for (int k = 0; k < 6; k++)
+                {
+                    float ang = k * Mathf.PI / 3f;
+                    float oy = Mathf.Sin(ang) * reelR;
+                    float oz = Mathf.Cos(ang) * reelR;
+                    SpawnDetailPart(PrimitiveType.Cylinder, $"Reel_BatBar_{k}", detailGroup.transform,
+                        new Vector3(0f, reelY + oy, reelZ + oz), new Vector3(0.045f, headerW * 0.47f, 0.045f), new Vector3(0f, 0f, 90f), chrome);
+
+                    // Steel radial spokes at Left, Center, Right
+                    foreach (float sx in new[] { -headerW * 0.44f, 0f, headerW * 0.44f })
+                    {
+                        SpawnDetailPart(PrimitiveType.Cube, $"Reel_Spoke_{k}_{sx:F1}", detailGroup.transform,
+                            new Vector3(sx, reelY + oy * 0.5f, reelZ + oz * 0.5f), new Vector3(0.025f, 0.03f, reelR),
+                            new Vector3(-ang * Mathf.Rad2Deg, 0f, 0f), darkSteel);
+                    }
+                }
+
+                // Roof beacon, 4 worklights, and side steel ladder railing
+                SpawnDetailPart(PrimitiveType.Cylinder, "Harv_RoofBeacon", detailGroup.transform,
+                    new Vector3(0f, b.max.y + 0.08f, headerZ - 1.25f), new Vector3(0.18f, 0.10f, 0.18f), Vector3.zero, amberGlow);
+                for (int w = 0; w < 4; w++)
+                {
+                    float lx = -0.68f + w * 0.45f;
+                    SpawnDetailPart(PrimitiveType.Cube, $"Harv_CabLight_{w}", detailGroup.transform,
+                        new Vector3(lx, b.max.y - 0.14f, headerZ - 0.72f), new Vector3(0.14f, 0.09f, 0.08f), Vector3.zero, ledWhite);
+                }
+            }
+        }
+
+        private static Material CreateSavedDetailMat(string matDir, string name, Color col, float metallic, float smoothness, Color emissive)
+        {
+            string matPath = $"{matDir}/{name}.mat";
+            if (AssetDatabase.LoadAssetAtPath<Material>(matPath) != null)
+                AssetDatabase.DeleteAsset(matPath);
+
+            var mat = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = name };
+            mat.SetColor("_BaseColor", col);
+            mat.SetFloat("_Metallic", metallic);
+            mat.SetFloat("_Smoothness", smoothness);
+            if (emissive.maxColorComponent > 0.01f)
+            {
+                mat.SetColor("_EmissionColor", emissive);
+                mat.EnableKeyword("_EMISSION");
+            }
+            mat.enableInstancing = true;
+            AssetDatabase.CreateAsset(mat, matPath);
+            return AssetDatabase.LoadAssetAtPath<Material>(matPath);
+        }
+
+        private static void SpawnDetailPart(PrimitiveType prim, string name, Transform parent, Vector3 pos, Vector3 scale, Vector3 euler, Material mat)
+        {
+            var go = GameObject.CreatePrimitive(prim);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = pos;
+            go.transform.localRotation = Quaternion.Euler(euler);
+            go.transform.localScale = scale;
+            var col = go.GetComponent<Collider>();
+            if (col != null) Object.DestroyImmediate(col);
+            var mr = go.GetComponent<MeshRenderer>();
+            if (mr != null)
+            {
+                mr.sharedMaterial = mat;
+                mr.shadowCastingMode = ShadowCastingMode.On;
+                mr.receiveShadows = true;
             }
         }
 

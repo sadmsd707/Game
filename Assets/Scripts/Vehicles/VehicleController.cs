@@ -104,8 +104,29 @@ namespace HeavyVehiclesWorld.Vehicles
 
         protected virtual void Update()
         {
-            if (engineRunning)
+            if (isOccupied && engineRunning)
                 UpdateEngineSound();
+            else if (engineAudioSource != null && engineAudioSource.isPlaying)
+                engineAudioSource.Stop();
+        }
+
+        /// <summary>Holds an unoccupied or off vehicle stationary with zero motor torque and centered steering.</summary>
+        protected void ParkIdleVehicle(float parkBrakeTorque = 8000f)
+        {
+            throttleInput = 0f;
+            brakeInput = 0f;
+            if (wheelColliders != null)
+            {
+                foreach (var wc in wheelColliders)
+                {
+                    if (wc == null) continue;
+                    wc.motorTorque = 0f;
+                    wc.steerAngle  = 0f;
+                    wc.brakeTorque = parkBrakeTorque;
+                }
+            }
+            if (rb != null)
+                currentSpeed = rb.linearVelocity.magnitude * 3.6f;
         }
 
         // ── Abstract interface ────────────────────────────────────────────

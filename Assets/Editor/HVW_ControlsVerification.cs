@@ -75,6 +75,9 @@ namespace HeavyVehiclesWorld.Editor
                 }, v => v.wheelFL);
 
                 VerifyExcavator(failures);
+
+                // 3. Verify only the active selected vehicle runs (unoccupied vehicles must NOT move in parallel)
+                VerifyExclusiveActiveVehicle(failures);
             }
             catch (Exception ex)
             {
@@ -472,6 +475,99 @@ namespace HeavyVehiclesWorld.Editor
             Debug.Log($"[ControlsVerify] Excavator: fwd={fwdVel:F2}m/s, rev={revVel:F2}m/s, spinL={exc.leftTrackWheels[0].motorTorque:F0}, spinR={exc.rightTrackWheels[0].motorTorque:F0} -> OK");
 
             UnityEngine.Object.DestroyImmediate(root);
+            UnityEngine.Object.DestroyImmediate(ground);
+        }
+
+        private static void VerifyExclusiveActiveVehicle(List<string> failures)
+        {
+            var ground = CreateTestGround();
+            var vehicles = new List<VehicleController>();
+            var roots = new List<GameObject>();
+
+            VehicleController SpawnPair<TV>(string name, float xPos, Action<TV, WheelCollider[]> wire) where TV : VehicleController
+            {
+                var r = new GameObject($"Iso_{name}");
+                r.transform.position = new Vector3(xPos, 0.2f, 0f);
+                var box = r.AddComponent<BoxCollider>();
+                box.center = new Vector3(0f, 0.9f, 0f);
+                box.size = new Vector3(2.0f, 1.0f, 3.6f);
+                var ctrl = r.AddComponent<TV>();
+                var wcs = CreateWheelRig(r.transform);
+                ctrl.wheelColliders = wcs;
+                wire(ctrl, wcs);
+                InvokeStart(ctrl);
+                ctrl.SetGear(GearState.Drive);
+                roots.Add(r);
+                vehicles.Add(ctrl);
+                return ctrl;
+            }
+
+            var activeCar = SpawnPair<CarController>("Car", 0f, (c, w) => { c.frontLeft = w[0]; c.frontRight = w[1]; c.rearLeft = w[2]; c.rearRight = w[3]; });
+            SpawnPair<TruckController>("Truck", 12f, (c, w) => { c.frontLeft = w[0]; c.frontRight = w[1]; c.rearLeft = w[2]; c.rearRight = w[3]; });
+            SpawnPair<TractorController>("Tractor", 24f, (c, w) => { c.frontLeft = w[0]; c.frontRight = w[1]; c.rearLeft = w[2]; c.rearRight = w[3]; });
+            SpawnPair<JCBController>("JCB", 36f, (c, w) => { c.wheelFL = w[0]; c.wheelFR = w[1]; c.wheelRL = w[2]; c.wheelRR = w[3]; });
+            SpawnPair<HarvesterController>("Harvester", 48f, (c, w) => { c.wheelFL = w[0]; c.wheelFR = w[1]; c.wheelRL = w[2]; c.wheelRR = w[3]; });
+            SpawnPair<ExcavatorController>("Excavator", 60f, (c, w) => { c.leftTrackWheels = new[] { w[0], w[2] }; c.rightTrackWheels = new[] { w[1], w[3] }; });
+
+            // Mimic SelectVehicle: only Car is occupied & running
+            foreach (var v in vehicles)
+            {
+                bool active = (v == activeCar);
+                v.isOccupied = active;
+                v.engineRunning = active;
+            }
+
+            InputManagerProxy.MobileThrottle = 0f;
+            InputManagerProxy.MobileBrake = 0f;
+            InputManagerProxy.MobileSteer = 0f;
+
+            // Settle suspension onto ground first so vertical gravity settle does not skew velocity check
+            for (int s = 0; s < 30; s++)
+                Physics.Simulate(0.02f);
+
+            var startXz = new Dictionary<VehicleController, Vector3>();
+            foreach (var v in vehicles)
+            {
+                v.rb.linearVelocity = Vector3.zero;
+                v.rb.angularVelocity = Vector3.zero;
+                startXz[v] = new Vector3(v.transform.position.x, 0f, v.transform.position.z);
+            }
+
+            InputManagerProxy.MobileThrottle = 1f;
+            InputManagerProxy.MobileBrake = 0f;
+            InputManagerProxy.MobileSteer = 0.65f;
+
+            for (int s = 0; s < 40; s++)
+            {
+                foreach (var v in vehicles)
+                {
+                    var fu = v.GetType().GetMethod("FixedUpdate", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                    fu?.Invoke(v, null);
+                }
+                Physics.Simulate(0.02f);
+            }
+
+            float carHorizSpeed = new Vector3(activeCar.rb.linearVelocity.x, 0f, activeCar.rb.linearVelocity.z).magnitude;
+            if (carHorizSpeed < 0.5f)
+                failures.Add($"ExclusiveDrive: active Car failed to drive horizontally ({carHorizSpeed:F2} m/s).");
+
+            foreach (var v in vehicles)
+            {
+                if (v == activeCar) continue;
+                float horizSpeed = new Vector3(v.rb.linearVelocity.x, 0f, v.rb.linearVelocity.z).magnitude;
+                float xzDelta = Vector3.Distance(new Vector3(v.transform.position.x, 0f, v.transform.position.z), startXz[v]);
+                if (horizSpeed > 0.05f || xzDelta > 0.05f)
+                    failures.Add($"ExclusiveDrive: inactive {v.GetType().Name} moved horizontally (speed={horizSpeed:F2} m/s, dXZ={xzDelta:F2} m)!");
+                foreach (var wc in v.wheelColliders)
+                {
+                    if (Mathf.Abs(wc.motorTorque) > 0.1f || Mathf.Abs(wc.steerAngle) > 0.1f)
+                        failures.Add($"ExclusiveDrive: inactive {v.GetType().Name} had motor={wc.motorTorque:F1}, steer={wc.steerAngle:F1}!");
+                }
+            }
+
+            Debug.Log($"[ControlsVerify] ExclusiveActiveVehicle: activeCar={carHorizSpeed:F2}m/s, 5 inactive vehicles stationary (0 torque/steer/XZ drift) -> OK");
+
+            foreach (var r in roots) UnityEngine.Object.DestroyImmediate(r);
             UnityEngine.Object.DestroyImmediate(ground);
         }
     }

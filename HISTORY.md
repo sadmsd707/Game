@@ -2008,3 +2008,24 @@ if (targetRb != null && h.collider.attachedRigidbody == targetRb) continue;
 
 ---
 
+### Change #53 | 2026-12-17 | Exclusive Active Vehicle Control, High-Detail CarConcept Replacement & Realistic PBR / Environment Overhaul
+
+**Files changed:**
+- `Assets/Scripts/Vehicles/VehicleController.cs`, `CarController.cs`, `TruckController.cs`, `TractorController.cs`, `JCBController.cs`, `ExcavatorController.cs`, `HarvesterController.cs` (MODIFIED — added `ParkIdleVehicle()` and strict `!isOccupied || !engineRunning` guards across `FixedUpdate` and `Update` so unoccupied vehicles stay braked with zero motor torque, centered steering, and stopped engine audio)
+- `Assets/Scripts/Systems/HVW_WorldInitializer.cs` (MODIFIED — vehicles spawn parked (`engineRunning=false, isOccupied=false`); `SelectVehicle()` parks and silences all other vehicles in `_allVehicles`; added `Start()` reflection probe refresh, highway W-beam guardrails, street light poles, Farm Barn + Grain Silos, Construction Depot shelter, and 240+ scaled 3D grass/shrub clusters)
+- `Assets/Models/Vehicles/Car/vehicle_body.glb` (REPLACED — Khronos `CarConcept.glb` `162,766` verts, 14 PBR textures, real wheels `WheelFrontL/R`, `WheelRearL/R`)
+- `Assets/Resources/PBR/PBR_TireRubber_Nor.png`, `PBR_BrushedMetal_Nor.png` (NEW — seamless tangent-space tire tread and brushed steel normal maps)
+- `Assets/Editor/HVW_TextureOptimizer.cs` & `HVW_QualityTierSetup.cs` (MODIFIED — added `Assets/Resources/PBR` normal-map optimization, tightened URP shadow depth/normal bias `0.55`, boosted High/Ultra SSAO `Intensity 1.35`)
+- `Assets/Editor/HVW_ModelImportHelper.cs` (MODIFIED — preserved GLB root transforms via `YawPivot`, upgraded baked vehicle materials onto `Universal Render Pipeline/Lit` with `_CLEARCOAT`, true transparent dark smoked automotive cab glass fixing JCB white windows, micro-normal rubber/chrome, and sculpted mechanical upgrades on `Truck` grille/lights/exhausts, `Tractor` grille/ballast/exhaust/worklights, and `Harvester` open 6-bat steel reel + sickle guards replacing solid white cylinder)
+- `Assets/Scripts/Systems/HVW_ModelLoader.cs` (MODIFIED — added `CarConcept` wheel matching & `AlignWheelColliderXZ` fender centering)
+- `Assets/Scripts/Systems/HVW_VisualSystem.cs` & `HVW_PostProcessing.cs` (MODIFIED — golden daylight ratio `1.85` sun vs `0.72` ambient, tight contact shadow bias, `ViaScripting` `256px` `ReflectionProbe` capture, `360` hillside trees, enriched ACES contrast/saturation)
+- `Assets/Editor/HVW_ControlsVerification.cs` (MODIFIED — added `VerifyExclusiveActiveVehicle()` verifying only the active driven vehicle moves while all 5 other vehicles stay at 0 torque, 0 steer, and `< 0.05m` XZ drift)
+- `Builds/Windows/HeavyVehiclesWorld.exe` & `Builds/Android/HeavyVehiclesWorld_v1.37-b7.apk` (REBUILT — `104,000,950` bytes signed APK)
+- `Builds/Screenshots/Step4_*.png` (UPDATED — 19 verified runtime screenshots)
+
+**What changed:**
+- Eliminated parallel driving/steering/audio across unoccupied vehicles so only the currently selected vehicle responds.
+- Upgraded `Car`, `Truck`, `Tractor`, `JCB`, `Excavator`, and `Harvester` visuals with `CarConcept.glb`, URP Clearcoat + dark reflective glass + normal maps + sculpted mechanical details, tighter ground contact shadows, realtime sky reflection probe, and highway/depot/farm architecture.
+
+---
+

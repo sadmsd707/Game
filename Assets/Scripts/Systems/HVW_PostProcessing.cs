@@ -26,17 +26,17 @@ namespace HeavyVehiclesWorld.Systems
         // ── Inspector knobs (realistic daylight ACES filmlike look) ────────────
         [Header("Bloom")]
         [Range(0f, 2f)]  public float bloomThreshold  = 1.05f;
-        [Range(0f, 1f)]  public float bloomIntensity  = 0.20f;
+        [Range(0f, 1f)]  public float bloomIntensity  = 0.22f;
         [Range(0f, 1f)]  public float bloomScatter    = 0.65f;
 
         [Header("Color Grading")]
-        [Range(-1f, 1f)] public float postExposure    = 0.0f;
-        [Range(-100f, 100f)] public float contrast    = 12f;
-        [Range(-100f, 100f)] public float saturation  = 8f;
+        [Range(-1f, 1f)] public float postExposure    = 0.06f;
+        [Range(-100f, 100f)] public float contrast    = 16f;
+        [Range(-100f, 100f)] public float saturation  = 11f;
         [Range(1500f, 20000f)] public float colorTempK = 6500f;
 
         [Header("Vignette")]
-        [Range(0f, 1f)]  public float vignetteIntensity = 0.16f;
+        [Range(0f, 1f)]  public float vignetteIntensity = 0.18f;
         [Range(0f, 1f)]  public float vignetteSmoothness = 0.45f;
 
         [Header("Film Grain")]
