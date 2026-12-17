@@ -72,16 +72,24 @@ namespace HeavyVehiclesWorld.Systems
         {
             if (target == null) return;
 
+            // Hide seated driver mesh inside active vehicle when viewing from inside the cab
+            if (target != null)
+            {
+                var drv = target.GetComponent<HVW_SeatedDriver>();
+                if (drv != null)
+                    drv.SetCabVisible(currentMode != ViewMode.Cockpit);
+            }
+
             Vector3 desiredPos  = GetDesiredPosition();
             Vector3 lookTarget  = GetLookTarget();
 
-            float smoothTime = currentMode == ViewMode.Cockpit ? 0.02f : 0.12f;
+            float smoothTime = currentMode == ViewMode.Cockpit ? 0.015f : 0.12f;
             transform.position = Vector3.SmoothDamp(
                 transform.position, desiredPos, ref _currentVelocity, smoothTime);
 
             Quaternion desiredRot = Quaternion.LookRotation(lookTarget - transform.position);
             transform.rotation = Quaternion.Slerp(
-                transform.rotation, desiredRot, Time.deltaTime * rotationSpeed);
+                transform.rotation, desiredRot, Time.deltaTime * (currentMode == ViewMode.Cockpit ? 14f : rotationSpeed));
         }
 
         // ──────────────────────────────────────────────────────────────────────
@@ -109,11 +117,23 @@ namespace HeavyVehiclesWorld.Systems
 
             switch (currentMode)
             {
-                // ── Cockpit ───────────────────────────────────────────────────
+                // ── Cockpit / First-Person Driver Cab View ──────────────────
                 case ViewMode.Cockpit:
-                    rawPos = target.position
-                           + target.forward * 0.5f
-                           + Vector3.up     * 1.5f;
+                    Vector3 cabOffset = new Vector3(0f, 1.55f, 0.35f);
+                    var vcCockpit = target.GetComponent<VehicleController>();
+                    if (vcCockpit != null)
+                    {
+                        switch (vcCockpit.vehicleType)
+                        {
+                            case VehicleType.Car:       cabOffset = new Vector3(-0.32f, 1.18f, 0.15f); break;
+                            case VehicleType.Tractor:   cabOffset = new Vector3(0f, 1.92f, -0.35f); break;
+                            case VehicleType.Truck:     cabOffset = new Vector3(-0.55f, 2.35f, 2.15f); break;
+                            case VehicleType.JCB:       cabOffset = new Vector3(0f, 2.18f, 0.18f); break;
+                            case VehicleType.Excavator: cabOffset = new Vector3(-0.48f, 2.32f, 0.35f); break;
+                            case VehicleType.Harvester: cabOffset = new Vector3(0f, 2.85f, 1.65f); break;
+                        }
+                    }
+                    rawPos = target.TransformPoint(cabOffset);
                     break;
 
                 // ── Drone (top-down) ──────────────────────────────────────────
@@ -208,7 +228,18 @@ namespace HeavyVehiclesWorld.Systems
             switch (currentMode)
             {
                 case ViewMode.Cockpit:
-                    return target.position + target.forward * 20f + Vector3.up * 1.4f;
+                    var vcLook = target.GetComponent<VehicleController>();
+                    float lookHeight = vcLook != null ? vcLook.vehicleType switch
+                    {
+                        VehicleType.Car       => 1.05f,
+                        VehicleType.Tractor   => 1.65f,
+                        VehicleType.Truck     => 2.10f,
+                        VehicleType.JCB       => 1.78f,
+                        VehicleType.Excavator => 1.88f,
+                        VehicleType.Harvester => 2.15f,
+                        _                     => 1.45f
+                    } : 1.45f;
+                    return target.TransformPoint(new Vector3(0f, lookHeight - 0.18f, 22f));
                 case ViewMode.Drone:
                     return target.position;
                 default:

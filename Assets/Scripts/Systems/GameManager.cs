@@ -114,9 +114,11 @@ namespace HeavyVehiclesWorld.Systems
         }
 
         /// <summary>Award coins to the player via CurrencyManager.</summary>
-        public void AddCurrency(int amount)
+        public void AddCurrency(int amount) => AddCurrency(amount, null);
+
+        public void AddCurrency(int amount, string reason)
         {
-            CurrencyManager.Instance?.AddCoins(amount);
+            CurrencyManager.EnsureExists().AddCoins(amount, reason);
         }
     }
 }

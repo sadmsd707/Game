@@ -45,6 +45,34 @@ namespace HeavyVehiclesWorld.Systems
         private Text  _gearRearTxt;
         private GearState _lastHudGear = (GearState)(-1);
 
+        // Video HUD & Economy / Trailer / Hydraulics / Range controls
+        private Text _moneyText;
+        private Text _lcdSpeedRpmText;
+        private Text _lcdDirRangeText;
+        private Text _lcdSubStatusText;
+        private Text _lcdVehicleTitleText;
+        private GameObject _toastPanel;
+        private Text _toastText;
+        private float _toastHideTime;
+
+        private GameObject _rangeButtonGo;
+        private Image _rangeButtonImg;
+        private Text _rangeButtonLabel;
+        private Slider _handThrottleSlider;
+        private float _handThrottle;
+
+        private GameObject _trailerHitchBtnGo;
+        private Image _trailerHitchBtnImg;
+        private Text _trailerHitchBtnLabel;
+        private GameObject _trailerTipBtnGo;
+        private Text _trailerTipBtnLabel;
+
+        private GameObject _hydSlidersPanel;
+        private Slider _hydSlider1;
+        private Slider _hydSlider2;
+        private Text _hydLabel1;
+        private Text _hydLabel2;
+
         private bool _steerLeftHeld;
         private bool _steerRightHeld;
         private bool _accelHeld;
@@ -92,6 +120,7 @@ namespace HeavyVehiclesWorld.Systems
             BuildWorldEnvironment();
             SpawnAllVehicles();
             SetupFollowCamera();
+            CurrencyManager.EnsureExists();
             BuildMobileUI();
 
             // Step 1 — activate any real imported models immediately, hiding placeholders cleanly
@@ -556,17 +585,22 @@ namespace HeavyVehiclesWorld.Systems
             BuildRoadsideInfrastructure(propsRoot.transform);
             BuildWorldLandmarks(propsRoot.transform);
 
+            // 5B. Video-Matched World: TRACTOR GARAGE, SUGAR MILL & WEIGHBRIDGE, 3 Towable Trailers, Plough, Overhead Powerlines
+            HVW_VideoWorldBuilder.BuildAll(propsRoot.transform);
+
             // 6. Rich 3D Grass Tufts & Wild Shrubs scattered across embankments, pastures & ridges
             var grassRng = new System.Random(777);
             for (int i = 0; i < 240; i++)
             {
                 float wx = (float)(grassRng.NextDouble() * 260.0 - 130.0);
                 float wz = (float)(grassRng.NextDouble() * 260.0 - 130.0);
-                if (Mathf.Abs(wx) < 9.5f || Mathf.Abs(wz - 50f) < 9.5f) continue; // Keep asphalt open
+                if (Mathf.Abs(wx) < 11.5f || Mathf.Abs(wz - 50f) < 9.5f) continue; // Keep asphalt + powerlines open
                 if (Mathf.Abs(wx - 45f) < 28f && Mathf.Abs(wz + 40f) < 26f) continue; // Keep wheat field neat
                 if (Mathf.Abs(wx - 28f) < 12f && Mathf.Abs(wz - 28f) < 12f) continue; // Keep JCB spawn clear
                 if (Mathf.Abs(wx + 28f) < 12f && Mathf.Abs(wz - 32f) < 12f) continue; // Keep Excavator clear
                 if (Mathf.Abs(wx + 18f) < 10f && Mathf.Abs(wz - 15f) < 10f) continue; // Keep Truck clear
+                if (Mathf.Abs(wx + 28f) < 22f && Mathf.Abs(wz + 30f) < 24f) continue; // Keep Sugar Mill & Weighbridge clear
+                if (Mathf.Abs(wx - 24f) < 15f && Mathf.Abs(wz + 2f) < 15f) continue; // Keep Tractor Garage & Trailer yard clear
 
                 GameObject gp = (i % 5 == 0 && shrubBPrefab != null) ? shrubBPrefab
                               : (i % 9 == 0 && shrubAPrefab != null) ? shrubAPrefab
@@ -907,6 +941,9 @@ namespace HeavyVehiclesWorld.Systems
             var audio = root.AddComponent<AudioSource>();
             audio.playOnAwake = false;
             audio.loop = true;
+
+            // Attach seated operator driver figure cleanly in cab (auto-hidden in Cockpit camera)
+            HVW_SeatedDriver.AttachTo(root, type);
             audio.spatialBlend = 0.5f;
 
             // Main Chassis Physics Collider (elevated off the ground so it never drags against road/terrain)
@@ -1515,6 +1552,24 @@ namespace HeavyVehiclesWorld.Systems
                 () => { _handbrakeHeld = false; },
                 HVW_ControlArt.GetPillSprite(), 0.94f, 15);
 
+            // High / Low Range Toggle Button (directly above Park button)
+            _rangeButtonGo = CreateClickButton(canvasGo, "Btn_RangeToggle", "RANGE\nHIGH",
+                new Vector2(1f, 0f), new Vector2(-494f, 162f), new Vector2(78f, 88f),
+                new Color(0.14f, 0.56f, 0.34f, 0.96f),
+                () => { ToggleActiveRange(); },
+                HVW_ControlArt.GetPillSprite());
+            _rangeButtonImg = _rangeButtonGo.GetComponent<Image>();
+            _rangeButtonLabel = _rangeButtonGo.GetComponentInChildren<Text>();
+
+            // Hand Throttle Vertical Slider (beside Steering Wheel)
+            BuildHandThrottleSlider(canvasGo);
+
+            // Trailer Hitch & Tip Contextual Buttons (above Steering Wheel)
+            BuildTrailerHudButtons(canvasGo);
+
+            // Dual Hydraulic Sliders (visible for JCB / Excavator boom & bucket live control)
+            BuildHydraulicSlidersPanel(canvasGo);
+
             // Vehicle Action Button 1 (Dump Bed / Loader / Plough / Header)
             _actionButtonGo = CreateClickButton(canvasGo, "Btn_VehicleAction", "ACTION",
                 new Vector2(1f, 0f), new Vector2(-96f, 286f), new Vector2(144f, 52f),
@@ -1580,11 +1635,90 @@ namespace HeavyVehiclesWorld.Systems
                 new Color(0.35f, 0.35f, 0.40f, 0.90f),
                 () => { ResetActiveVehicle(); });
 
-            // Photo Camera Button (Top-Right, Row 1) — after RESET
+            // Top-Left Row 2: Money Economy Badge + Quick Camera + Lights (L) + Horn (H)
+            var moneyPanel = new GameObject("HUD_MoneyPill");
+            moneyPanel.transform.SetParent(canvasGo.transform, false);
+            var moneyRect = moneyPanel.AddComponent<RectTransform>();
+            moneyRect.anchorMin = new Vector2(0f, 1f);
+            moneyRect.anchorMax = new Vector2(0f, 1f);
+            moneyRect.anchoredPosition = new Vector2(106f, -62f);
+            moneyRect.sizeDelta = new Vector2(196f, 34f);
+            var moneyBg = moneyPanel.AddComponent<Image>();
+            moneyBg.sprite = HVW_ControlArt.GetPillSprite();
+            moneyBg.color = new Color(0.08f, 0.22f, 0.12f, 0.92f);
+            int startCoins = CurrencyManager.Instance != null ? CurrencyManager.Instance.CurrentCoins : CurrencyManager.DefaultStartingMoney;
+            _moneyText = CreateText(moneyPanel, "Txt_Money", $"MONEY: ₹ {startCoins:N0}", 15, TextAnchor.MiddleCenter,
+                Vector2.zero, new Vector2(182f, 30f), new Color(1.0f, 0.88f, 0.25f));
+            _moneyText.fontStyle = FontStyle.Bold;
+
+            CreateClickButton(canvasGo, "Btn_QuickCam", "CAM",
+                new Vector2(0f, 1f), new Vector2(246f, -62f), new Vector2(68f, 32f),
+                new Color(0.18f, 0.34f, 0.56f, 0.92f),
+                () => { if (_followCamera) _followCamera.ToggleCameraMode(); },
+                HVW_ControlArt.GetPillSprite());
+
+            CreateClickButton(canvasGo, "Btn_LightsToggle", "L",
+                new Vector2(0f, 1f), new Vector2(316f, -62f), new Vector2(56f, 32f),
+                new Color(0.86f, 0.62f, 0.14f, 0.94f),
+                () => { ToggleActiveLights(); },
+                HVW_ControlArt.GetPillSprite());
+
+            CreateClickButton(canvasGo, "Btn_Horn", "H",
+                new Vector2(0f, 1f), new Vector2(378f, -62f), new Vector2(56f, 32f),
+                new Color(0.74f, 0.24f, 0.16f, 0.94f),
+                () => { HonkActiveVehicle(); },
+                HVW_ControlArt.GetPillSprite());
+
+            // Top-Right Green Digital Status LCD Panel (matching reference gameplay HUD)
+            var lcdPanel = new GameObject("HUD_DigitalLCD");
+            lcdPanel.transform.SetParent(canvasGo.transform, false);
+            var lcdRect = lcdPanel.AddComponent<RectTransform>();
+            lcdRect.anchorMin = new Vector2(1f, 1f);
+            lcdRect.anchorMax = new Vector2(1f, 1f);
+            lcdRect.anchoredPosition = new Vector2(-172f, -104f);
+            lcdRect.sizeDelta = new Vector2(320f, 108f);
+            var lcdImg = lcdPanel.AddComponent<Image>();
+            lcdImg.sprite = HVW_ControlArt.GetDigitalLcdSprite();
+            lcdImg.color = Color.white;
+
+            _lcdVehicleTitleText = CreateText(lcdPanel, "Txt_LcdTitle", "CAR (SUV)", 13, TextAnchor.MiddleLeft,
+                new Vector2(0f, 37f), new Vector2(292f, 20f), new Color(0.68f, 1f, 0.62f));
+            _lcdVehicleTitleText.fontStyle = FontStyle.Bold;
+            _lcdSpeedRpmText = CreateText(lcdPanel, "Txt_LcdSpeedRpm", "SPEED: 00 KM/H   |   RPM: 850", 14, TextAnchor.MiddleLeft,
+                new Vector2(0f, 14f), new Vector2(292f, 22f), new Color(0.42f, 1f, 0.48f));
+            _lcdSpeedRpmText.fontStyle = FontStyle.Bold;
+            _lcdDirRangeText = CreateText(lcdPanel, "Txt_LcdDirRange", "DIR: FORWARD   |   RANGE: HIGH", 13, TextAnchor.MiddleLeft,
+                new Vector2(0f, -11f), new Vector2(292f, 22f), new Color(0.82f, 0.98f, 0.64f));
+            _lcdSubStatusText = CreateText(lcdPanel, "Txt_LcdStatus", "DRIVE TO FIELD, GARAGE OR SUGAR MILL", 11, TextAnchor.MiddleLeft,
+                new Vector2(0f, -35f), new Vector2(292f, 20f), new Color(0.65f, 0.92f, 0.72f));
+
+            // Photo Camera Button cleanly left of Digital LCD
             CreateClickButton(canvasGo, "Btn_PhotoCam", "PHOTO",
-                new Vector2(1f, 1f), new Vector2(-130f, -60f), new Vector2(76f, 30f),
+                new Vector2(1f, 1f), new Vector2(-378f, -22f), new Vector2(76f, 30f),
                 new Color(0.20f, 0.65f, 0.35f, 0.90f),
                 () => { TogglePhotoCamera(); });
+
+            // Reward / Status Toast Banner
+            _toastPanel = new GameObject("HUD_Toast");
+            _toastPanel.transform.SetParent(canvasGo.transform, false);
+            var toastRect = _toastPanel.AddComponent<RectTransform>();
+            toastRect.anchorMin = new Vector2(0.5f, 1f);
+            toastRect.anchorMax = new Vector2(0.5f, 1f);
+            toastRect.anchoredPosition = new Vector2(0f, -134f);
+            toastRect.sizeDelta = new Vector2(460f, 36f);
+            var toastImg = _toastPanel.AddComponent<Image>();
+            toastImg.sprite = HVW_ControlArt.GetPillSprite();
+            toastImg.color = new Color(0.10f, 0.45f, 0.22f, 0.95f);
+            _toastText = CreateText(_toastPanel, "Txt_Toast", "", 15, TextAnchor.MiddleCenter,
+                Vector2.zero, new Vector2(440f, 32f), new Color(1f, 0.95f, 0.55f));
+            _toastText.fontStyle = FontStyle.Bold;
+            _toastPanel.SetActive(false);
+
+            if (CurrencyManager.Instance != null)
+            {
+                CurrencyManager.Instance.OnCoinsChanged += HandleMoneyChanged;
+                CurrencyManager.Instance.OnMoneyEarned += HandleMoneyToast;
+            }
 
             // ── Speedometer & Dashboard HUD (Row 2: Y = -76f, strictly below Row 1) ───
             var hudPanel = new GameObject("HUD_Dashboard");
@@ -1956,16 +2090,17 @@ namespace HeavyVehiclesWorld.Systems
                 _steeringWheelControl.SetVisualSteer(visualSteer);
             }
 
-            // Throttle & Brake smoothing
-            float targetThrottle = _accelHeld ? 1f : 0f;
+            // Throttle & Brake smoothing (supports both foot pedal AND Cruise Hand Throttle slider)
+            float pedalThrottle = _accelHeld ? 1f : 0f;
+            _currentThrottle = Mathf.MoveTowards(_currentThrottle, pedalThrottle, dt * 6f);
+            float effectiveThrottle = _brakeHeld ? 0f : Mathf.Clamp01(Mathf.Max(_currentThrottle, _handThrottle));
             float targetBrake = _brakeHeld ? 1f : 0f;
-            _currentThrottle = Mathf.MoveTowards(_currentThrottle, targetThrottle, dt * 6f);
             _currentBrake = Mathf.MoveTowards(_currentBrake, targetBrake, dt * 8f);
 
             float hb = _handbrakeHeld ? 1f : 0f;
 
             // Push into InputManagerProxy
-            InputManagerProxy.MobileThrottle = _currentThrottle;
+            InputManagerProxy.MobileThrottle = effectiveThrottle;
             InputManagerProxy.MobileBrake = _currentBrake;
             InputManagerProxy.MobileSteer = _currentSteer;
             InputManagerProxy.MobileHandBrake = hb;
@@ -1973,11 +2108,11 @@ namespace HeavyVehiclesWorld.Systems
             // Push into InputManager if present
             if (InputManager.Instance != null)
             {
-                InputManager.Instance.MobileThrottle = _currentThrottle;
+                InputManager.Instance.MobileThrottle = effectiveThrottle;
                 InputManager.Instance.MobileBrake = _currentBrake;
                 InputManager.Instance.MobileSteer = _currentSteer;
                 InputManager.Instance.MobileHandbrake = hb;
-                InputManager.Instance.MobileLeftJoystick = new Vector2(_currentSteer, _currentThrottle - _currentBrake);
+                InputManager.Instance.MobileLeftJoystick = new Vector2(_currentSteer, effectiveThrottle - _currentBrake);
             }
         }
 
@@ -2045,6 +2180,47 @@ namespace HeavyVehiclesWorld.Systems
                 else
                     _vehicleNameText.text = baseName;
             }
+
+            // Update Green Digital LCD Monitor (Top-Right)
+            if (_lcdVehicleTitleText != null)
+                _lcdVehicleTitleText.text = _activeVehicle.vehicleType.ToString().ToUpperInvariant();
+            if (_lcdSpeedRpmText != null)
+            {
+                int rpm = Mathf.Max(650, Mathf.RoundToInt(_activeVehicle.engineRPM));
+                _lcdSpeedRpmText.text = $"SPEED: {Mathf.RoundToInt(speedKmh):00} KM/H   |   RPM: {rpm}";
+            }
+            if (_lcdDirRangeText != null)
+                _lcdDirRangeText.text = $"DIR: {_activeVehicle.DirectionLabel}   |   RANGE: {_activeVehicle.RangeLabel}";
+
+            if (_lcdSubStatusText != null)
+            {
+                var attached = HVW_TowableTrailer.GetAttachedChain(_activeVehicle);
+                if (attached.Count > 0)
+                {
+                    float tons = 0f;
+                    foreach (var tr in attached) if (tr != null) tons += tr.CargoTons;
+                    _lcdSubStatusText.text = $"TOWING {attached.Count}x TRAILER ({tons:F1}t) -> SUGAR MILL";
+                }
+                else if (HVW_TowableTrailer.FindNearestAttachable(_activeVehicle) != null)
+                {
+                    _lcdSubStatusText.text = "TRAILER NEARBY — TAP HITCH BUTTON";
+                }
+                else if (_activeVehicle is HarvesterController hvc)
+                {
+                    _lcdSubStatusText.text = $"HARVEST GRAIN TANK: {hvc.grainLevel:F0}%";
+                }
+                else
+                {
+                    _lcdSubStatusText.text = "DRIVE TO FIELD, GARAGE OR SUGAR MILL";
+                }
+            }
+
+            // Refresh Range button color/label + contextual Trailer Hitch/Tip buttons + Toast timeout
+            RefreshRangeButtonUI();
+            RefreshTrailerHudButtons();
+
+            if (_toastPanel != null && _toastPanel.activeSelf && Time.time > _toastHideTime)
+                _toastPanel.SetActive(false);
         }
 
         public void SelectVehicle(VehicleController vc)
@@ -2108,6 +2284,8 @@ namespace HeavyVehiclesWorld.Systems
             _currentSteer = 0f;
             _currentThrottle = 0f;
             _currentBrake = 0f;
+            _handThrottle = 0f;
+            if (_handThrottleSlider != null) _handThrottleSlider.SetValueWithoutNotify(0f);
             _steerLeftHeld = false;
             _steerRightHeld = false;
             _accelHeld = false;
@@ -2123,6 +2301,9 @@ namespace HeavyVehiclesWorld.Systems
 
             UpdateActionUI();
             RefreshGearButtonsUI();
+            RefreshRangeButtonUI();
+            RefreshHydraulicSlidersVisibility();
+            RefreshTrailerHudButtons();
             UpdateHUD();
         }
 
@@ -2298,6 +2479,275 @@ namespace HeavyVehiclesWorld.Systems
                 if (_followCamera != null) _followCamera.enabled = false;
                 _photoCamera.Activate(_activeVehicle.transform);
             }
+        }
+
+        // ── Video HUD Helpers: Money, Range, Hand-Throttle, Lights/Horn, Trailers, Hydraulics ──
+
+        private void HandleMoneyChanged(int total)
+        {
+            if (_moneyText != null)
+                _moneyText.text = $"MONEY: ₹ {total:N0}";
+        }
+
+        private void HandleMoneyToast(int delta, string reason)
+        {
+            if (_toastPanel == null || _toastText == null) return;
+            _toastText.text = delta > 0 ? $"+₹ {delta:N0}  {reason}" : reason;
+            _toastPanel.SetActive(true);
+            _toastHideTime = Time.time + 3.5f;
+        }
+
+        public void ToggleActiveRange()
+        {
+            if (_activeVehicle == null) return;
+            _activeVehicle.ToggleSpeedRange();
+            RefreshRangeButtonUI();
+            UpdateHUD();
+        }
+
+        private void RefreshRangeButtonUI()
+        {
+            if (_rangeButtonImg == null || _rangeButtonLabel == null || _activeVehicle == null) return;
+            bool isLow = _activeVehicle.speedRange == SpeedRange.Low;
+            _rangeButtonLabel.text = isLow ? "RANGE\nLOW" : "RANGE\nHIGH";
+            _rangeButtonImg.color = isLow
+                ? new Color(0.86f, 0.48f, 0.10f, 0.96f)
+                : new Color(0.14f, 0.56f, 0.34f, 0.96f);
+        }
+
+        private void ToggleActiveLights()
+        {
+            if (_activeVehicle == null) return;
+            var lights = _activeVehicle.GetComponent<HVW_VehicleLights>();
+            if (lights != null) lights.ToggleHeadlights();
+        }
+
+        private void HonkActiveVehicle()
+        {
+            if (_activeVehicle == null) return;
+            var lights = _activeVehicle.GetComponent<HVW_VehicleLights>();
+            if (lights != null) lights.PlayHorn();
+        }
+
+        private void BuildHandThrottleSlider(GameObject canvasGo)
+        {
+            var holder = new GameObject("Slider_HandThrottle");
+            holder.transform.SetParent(canvasGo.transform, false);
+            var hRect = holder.AddComponent<RectTransform>();
+            hRect.anchorMin = new Vector2(0f, 0f);
+            hRect.anchorMax = new Vector2(0f, 0f);
+            hRect.anchoredPosition = new Vector2(362f, 178f);
+            hRect.sizeDelta = new Vector2(44f, 198f);
+
+            var bg = holder.AddComponent<Image>();
+            bg.sprite = HVW_ControlArt.GetPillSprite();
+            bg.color = new Color(0.10f, 0.13f, 0.18f, 0.88f);
+
+            _handThrottleSlider = CreateVerticalSlider(holder, new Vector2(32f, 152f), new Vector2(0f, 10f),
+                new Color(0.18f, 0.78f, 0.38f), v => { _handThrottle = v; });
+
+            CreateText(holder, "Txt_HandRpm", "RPM", 11, TextAnchor.MiddleCenter,
+                new Vector2(0f, -84f), new Vector2(44f, 20f), new Color(0.75f, 0.95f, 0.80f));
+        }
+
+        private void BuildTrailerHudButtons(GameObject canvasGo)
+        {
+            _trailerHitchBtnGo = CreateClickButton(canvasGo, "Btn_TrailerHitch", "HITCH\nTRAILER",
+                new Vector2(0f, 0f), new Vector2(132f, 342f), new Vector2(132f, 46f),
+                new Color(0.16f, 0.66f, 0.32f, 0.95f),
+                () => { OnTrailerHitchPressed(); },
+                HVW_ControlArt.GetPillSprite());
+            _trailerHitchBtnImg = _trailerHitchBtnGo.GetComponent<Image>();
+            _trailerHitchBtnLabel = _trailerHitchBtnGo.GetComponentInChildren<Text>();
+
+            _trailerTipBtnGo = CreateClickButton(canvasGo, "Btn_TrailerTip", "TIP BED\n/ DETACH",
+                new Vector2(0f, 0f), new Vector2(274f, 342f), new Vector2(132f, 46f),
+                new Color(0.84f, 0.44f, 0.12f, 0.95f),
+                () => { OnTrailerTipPressed(); },
+                HVW_ControlArt.GetPillSprite());
+            _trailerTipBtnLabel = _trailerTipBtnGo.GetComponentInChildren<Text>();
+
+            _trailerHitchBtnGo.SetActive(false);
+            _trailerTipBtnGo.SetActive(false);
+        }
+
+        private void OnTrailerHitchPressed()
+        {
+            if (_activeVehicle == null) return;
+            var near = HVW_TowableTrailer.FindNearestAttachable(_activeVehicle, 8.5f);
+            if (near != null)
+            {
+                if (near.AttachToVehicle(_activeVehicle))
+                    HandleMoneyToast(0, $"HITCHED {near.trailerName.ToUpperInvariant()}!");
+            }
+            else
+            {
+                var chain = HVW_TowableTrailer.GetAttachedChain(_activeVehicle);
+                if (chain.Count > 0)
+                {
+                    chain[0].DetachAllFromHere();
+                    HandleMoneyToast(0, "TRAILER DETACHED");
+                }
+            }
+            RefreshTrailerHudButtons();
+        }
+
+        private void OnTrailerTipPressed()
+        {
+            if (_activeVehicle == null) return;
+            var chain = HVW_TowableTrailer.GetAttachedChain(_activeVehicle);
+            if (chain.Count == 0) return;
+            foreach (var tr in chain)
+                if (tr != null) tr.ToggleTip();
+            RefreshTrailerHudButtons();
+        }
+
+        private void RefreshTrailerHudButtons()
+        {
+            if (_trailerHitchBtnGo == null || _activeVehicle == null) return;
+            bool supportsTow = _activeVehicle.vehicleType == VehicleType.Tractor || _activeVehicle.vehicleType == VehicleType.Truck;
+            if (!supportsTow)
+            {
+                _trailerHitchBtnGo.SetActive(false);
+                if (_trailerTipBtnGo != null) _trailerTipBtnGo.SetActive(false);
+                return;
+            }
+
+            var chain = HVW_TowableTrailer.GetAttachedChain(_activeVehicle);
+            var near = HVW_TowableTrailer.FindNearestAttachable(_activeVehicle, 8.5f);
+
+            if (near != null)
+            {
+                _trailerHitchBtnGo.SetActive(true);
+                if (_trailerHitchBtnLabel != null)
+                    _trailerHitchBtnLabel.text = chain.Count > 0 ? "🔗 CHAIN\nTRAILER" : "🔗 HITCH\nTRAILER";
+                if (_trailerHitchBtnImg != null)
+                    _trailerHitchBtnImg.color = new Color(0.14f, 0.72f, 0.34f, 0.96f);
+            }
+            else if (chain.Count > 0)
+            {
+                _trailerHitchBtnGo.SetActive(true);
+                if (_trailerHitchBtnLabel != null)
+                    _trailerHitchBtnLabel.text = "⛓ DETACH\nTRAILER";
+                if (_trailerHitchBtnImg != null)
+                    _trailerHitchBtnImg.color = new Color(0.76f, 0.24f, 0.18f, 0.96f);
+            }
+            else
+            {
+                _trailerHitchBtnGo.SetActive(false);
+            }
+
+            if (_trailerTipBtnGo != null)
+            {
+                _trailerTipBtnGo.SetActive(chain.Count > 0);
+                if (chain.Count > 0 && _trailerTipBtnLabel != null)
+                    _trailerTipBtnLabel.text = chain[0].IsTipping ? "🔽 LOWER\nTRAILER" : "🔼 TIP\nTRAILER";
+            }
+        }
+
+        private void BuildHydraulicSlidersPanel(GameObject canvasGo)
+        {
+            _hydSlidersPanel = new GameObject("Panel_HydraulicSliders");
+            _hydSlidersPanel.transform.SetParent(canvasGo.transform, false);
+            var pRect = _hydSlidersPanel.AddComponent<RectTransform>();
+            pRect.anchorMin = new Vector2(0f, 0f);
+            pRect.anchorMax = new Vector2(0f, 0f);
+            pRect.anchoredPosition = new Vector2(452f, 178f);
+            pRect.sizeDelta = new Vector2(106f, 198f);
+
+            var bg = _hydSlidersPanel.AddComponent<Image>();
+            bg.sprite = HVW_ControlArt.GetPillSprite();
+            bg.color = new Color(0.08f, 0.11f, 0.16f, 0.88f);
+
+            _hydSlider1 = CreateVerticalSlider(_hydSlidersPanel, new Vector2(32f, 152f), new Vector2(-24f, 10f),
+                new Color(0.95f, 0.65f, 0.12f), v => ApplyHydraulicSlider(1, v));
+            _hydSlider2 = CreateVerticalSlider(_hydSlidersPanel, new Vector2(32f, 152f), new Vector2(24f, 10f),
+                new Color(0.22f, 0.68f, 0.95f), v => ApplyHydraulicSlider(2, v));
+
+            _hydLabel1 = CreateText(_hydSlidersPanel, "Txt_Hyd1", "BOOM", 10, TextAnchor.MiddleCenter,
+                new Vector2(-24f, -84f), new Vector2(48f, 20f), new Color(1f, 0.84f, 0.35f));
+            _hydLabel2 = CreateText(_hydSlidersPanel, "Txt_Hyd2", "BCKT", 10, TextAnchor.MiddleCenter,
+                new Vector2(24f, -84f), new Vector2(48f, 20f), new Color(0.55f, 0.88f, 1f));
+
+            _hydSlidersPanel.SetActive(false);
+        }
+
+        private void ApplyHydraulicSlider(int idx, float val01)
+        {
+            if (_activeVehicle is JCBController jcb)
+            {
+                if (idx == 1) jcb.SetLoaderBoomAngle(Mathf.Lerp(-10f, 45f, val01));
+                else jcb.SetLoaderBucketAngle(Mathf.Lerp(-35f, 45f, val01));
+            }
+            else if (_activeVehicle is ExcavatorController exc)
+            {
+                float boom = idx == 1 ? Mathf.Lerp(-15f, 60f, val01) : exc.boomAngle;
+                float stick = idx == 2 ? Mathf.Lerp(-25f, 70f, val01) : exc.stickAngle;
+                exc.SetArmAngles(boom, stick, exc.bucketAngle);
+            }
+        }
+
+        private void RefreshHydraulicSlidersVisibility()
+        {
+            if (_hydSlidersPanel == null || _activeVehicle == null) return;
+            bool show = _activeVehicle is JCBController || _activeVehicle is ExcavatorController;
+            _hydSlidersPanel.SetActive(show);
+            if (show)
+            {
+                if (_hydLabel1 != null) _hydLabel1.text = _activeVehicle is JCBController ? "LOAD" : "BOOM";
+                if (_hydLabel2 != null) _hydLabel2.text = _activeVehicle is JCBController ? "BCKT" : "STCK";
+            }
+        }
+
+        private Slider CreateVerticalSlider(GameObject parent, Vector2 size, Vector2 pos, Color fillCol, UnityEngine.Events.UnityAction<float> onChanged)
+        {
+            var sGo = new GameObject("Slider");
+            sGo.transform.SetParent(parent.transform, false);
+            var sRect = sGo.AddComponent<RectTransform>();
+            sRect.anchoredPosition = pos;
+            sRect.sizeDelta = size;
+
+            var trackImg = sGo.AddComponent<Image>();
+            trackImg.color = new Color(0.20f, 0.24f, 0.30f, 0.92f);
+
+            var fillArea = new GameObject("Fill Area");
+            fillArea.transform.SetParent(sGo.transform, false);
+            var faRect = fillArea.AddComponent<RectTransform>();
+            faRect.anchorMin = Vector2.zero; faRect.anchorMax = Vector2.one;
+            faRect.offsetMin = new Vector2(4f, 6f); faRect.offsetMax = new Vector2(-4f, -6f);
+
+            var fill = new GameObject("Fill");
+            fill.transform.SetParent(fillArea.transform, false);
+            var fRect = fill.AddComponent<RectTransform>();
+            fRect.anchorMin = Vector2.zero; fRect.anchorMax = Vector2.one;
+            fRect.offsetMin = Vector2.zero; fRect.offsetMax = Vector2.zero;
+            var fImg = fill.AddComponent<Image>();
+            fImg.color = fillCol;
+
+            var handleArea = new GameObject("Handle Slide Area");
+            handleArea.transform.SetParent(sGo.transform, false);
+            var haRect = handleArea.AddComponent<RectTransform>();
+            haRect.anchorMin = Vector2.zero; haRect.anchorMax = Vector2.one;
+            haRect.offsetMin = new Vector2(0f, 8f); haRect.offsetMax = new Vector2(0f, -8f);
+
+            var handle = new GameObject("Handle");
+            handle.transform.SetParent(handleArea.transform, false);
+            var hRect = handle.AddComponent<RectTransform>();
+            hRect.sizeDelta = new Vector2(36f, 22f);
+            var hImg = handle.AddComponent<Image>();
+            hImg.sprite = HVW_ControlArt.GetPillSprite();
+            hImg.color = Color.white;
+
+            var slider = sGo.AddComponent<Slider>();
+            slider.direction = Slider.Direction.BottomToTop;
+            slider.minValue = 0f;
+            slider.maxValue = 1f;
+            slider.value = 0f;
+            slider.fillRect = fRect;
+            slider.handleRect = hRect;
+            slider.targetGraphic = hImg;
+            slider.onValueChanged.AddListener(onChanged);
+            return slider;
         }
     }
 }

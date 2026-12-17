@@ -185,7 +185,8 @@ namespace HeavyVehiclesWorld.Vehicles
                 if (rawThrottle > 0.05f)
                 {
                     ReleaseBrakes();
-                    float torque = (currentSpeed < topSpeedKmh) ? rawThrottle * motorTorque : 0f;
+                    float maxSpd = topSpeedKmh * RangeMaxSpeedFactor;
+                    float torque = (currentSpeed < maxSpd) ? rawThrottle * motorTorque * RangeTorqueMultiplier : 0f;
                     ApplyMotorTorque(torque);
                 }
                 else
@@ -198,8 +199,8 @@ namespace HeavyVehiclesWorld.Vehicles
                 if (rawThrottle > 0.05f)
                 {
                     ReleaseBrakes();
-                    float reverseTopSpeed = 12f;
-                    float torque = (currentSpeed < reverseTopSpeed) ? -rawThrottle * motorTorque * 0.75f : 0f;
+                    float reverseTopSpeed = 12f * RangeMaxSpeedFactor;
+                    float torque = (currentSpeed < reverseTopSpeed) ? -rawThrottle * motorTorque * RangeTorqueMultiplier * 0.75f : 0f;
                     ApplyMotorTorque(torque);
                 }
                 else
@@ -388,6 +389,7 @@ namespace HeavyVehiclesWorld.Vehicles
                 if (cutCount > 0)
                 {
                     grainLevel += cutCount * 0.4f;
+                    HeavyVehiclesWorld.Systems.CurrencyManager.Instance?.AddCoins(cutCount * 25, "Crop Harvested");
                 }
             }
 
@@ -476,6 +478,16 @@ namespace HeavyVehiclesWorld.Vehicles
             }
 
             grainLevel -= augerUnloadRate * dt;
+            // Transfer grain to any nearby trailer or award silo delivery coins cleanly
+            var trailers = Object.FindObjectsByType<HeavyVehiclesWorld.Systems.HVW_TowableTrailer>(FindObjectsSortMode.None);
+            foreach (var tr in trailers)
+            {
+                if (tr != null && Vector3.Distance(tr.transform.position, transform.position) < 9.5f)
+                {
+                    tr.AddCargo(augerUnloadRate * dt * 0.015f, "Wheat Grain");
+                    break;
+                }
+            }
             if (grainLevel <= 0f)
             {
                 grainLevel = 0f;

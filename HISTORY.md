@@ -2029,3 +2029,22 @@ if (targetRb != null && h.collider.attachedRigidbody == targetRb) continue;
 
 ---
 
+### Change #54 | 2026-12-17 | Video-Parity Farm & Haulage Gameplay, Towable Trailers, Weighbridge, Economy, Digital LCD HUD, Garage & Powerlines
+
+**Files changed:**
+- `Assets/Scripts/Systems/HVW_VideoGameplaySystems.cs` (NEW — implemented `HVW_TowableTrailer` with physics `ConfigurableJoint` hitching, double-trailer chaining, hydraulic tipping beds, and visible sugarcane/grain cargo scaling; `HVW_WeighbridgeZone` Sugar Mill weighbridge cargo payout trigger; `HVW_FarmLoadingZone` farm sugarcane refill depot; `HVW_SeatedDriver` interior cab operators with Cockpit auto-hide; and `HVW_VideoWorldBuilder` constructing `Landmark_TractorGarage` with signage, `Landmark_SugarMill` with twin chimneys/barriers/scale booth, 3 towable trailers + disc plough, and `UtilityPowerlines` with overhead cables)
+- `Assets/Scripts/Systems/HVW_WorldInitializer.cs` (MODIFIED — added `HUD_MoneyPill`, Top-Right Green `HUD_DigitalLCD` (`SPEED / RPM / DIR / RANGE / STATUS`), `Btn_QuickCam`, `Btn_LightsToggle` (`L`), `Btn_Horn` (`H`), `Slider_HandThrottle` vertical RPM cruise slider, contextual `Btn_TrailerHitch` / `Btn_TrailerTip` buttons, dual `Panel_HydraulicSliders` (`LOAD/BCKT` on JCB, `BOOM/STCK` on Excavator), `Btn_RangeToggle` (`HIGH / LOW`), `HUD_Toast` earnings banner, seated driver spawning, and `HVW_VideoWorldBuilder.BuildAll` integration)
+- `Assets/Scripts/Systems/HVW_ControlArt.cs` (MODIFIED — added `GetDigitalLcdSprite()` green bezel LCD art)
+- `Assets/Scripts/Vehicles/VehicleController.cs`, `CarController.cs`, `TruckController.cs`, `TractorController.cs`, `JCBController.cs`, `ExcavatorController.cs`, `HarvesterController.cs` (MODIFIED — added `SpeedRange` (`High`/`Low`), `RangeTorqueMultiplier` (`1.55x` Low), `RangeMaxSpeedFactor` (`0.42x` Low), `DirectionLabel`/`RangeLabel`, harvest currency payout & nearby trailer unloading in `HarvesterController`)
+- `Assets/Scripts/Vehicles/CropField.cs` (MODIFIED — added raised dark-soil `CropFurrow_` ridges under every crop row and taller multi-stalk emerald-to-gold crop tufts)
+- `Assets/Scripts/Systems/HVW_VehicleLights.cs`, `HVW_FollowCamera.cs`, `CurrencyManager.cs`, `GameManager.cs` (MODIFIED — added headlight toggle, synthesized dual-tone horn & air-brake hiss SFX, soft alpha-blended `Sprites/Default` diesel exhaust smoke plume, per-vehicle `Cockpit` cab camera offsets + driver auto-hide, and `CurrencyManager.EnsureExists()` starting balance `19,200` + reward toast hook)
+- `Assets/Editor/HVW_ControlsVerification.cs` (MODIFIED — expanded UI overlap validation across `1920x1080` corner zones and added `VerifyVideoGameplaySystems()` verifying Garage, Sugar Mill Weighbridge payout, Double Trailer chaining, Crop Furrows, `HIGH/LOW` Range toggle, and `HVW_SeatedDriver`)
+- `Builds/Windows/HeavyVehiclesWorld.exe` & `Builds/Android/HeavyVehiclesWorld_v1.37-b7.apk` (REBUILT — `104,049,790` bytes signed APK)
+- `Builds/Screenshots/Step4_*.png` (UPDATED — 19 runtime screenshots verified cleanly)
+
+**What changed:**
+- Added complete reference-video haulage & farming gameplay loop: harvest crops or load sugarcane trailers, single/double-hitch and tow to the Sugar Mill Weighbridge for `MONEY` payouts, switch between `HIGH` road speed and `LOW` crawler pulling range, and inspect/operate all machinery via First-Person Cab View, Hand Throttle, and Hydraulic Boom/Bucket sliders.
+- Verified with `HVW_ControlsVerification.RunAllChecks` (`EXIT=0`), `HVW_BatchAutomation.FullPipeline` (`BUILD_EXIT=0`), and `HeavyVehiclesWorld.exe -hvwScreenshots` (`SCREENSHOT_EXIT=0`).
+
+---
+

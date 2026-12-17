@@ -14,6 +14,7 @@ namespace HeavyVehiclesWorld.Systems
         private static Sprite _brakePedalSprite;
         private static Sprite _gearPanelSprite;
         private static Sprite _pillWhiteSprite;
+        private static Sprite _digitalLcdSprite;
 
         public static Sprite GetSteeringWheelSprite()
         {
@@ -247,6 +248,14 @@ namespace HeavyVehiclesWorld.Systems
             tex.SetPixels32(pixels);
             tex.Apply(true, false);
             return Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 100f);
+        }
+
+        public static Sprite GetDigitalLcdSprite()
+        {
+            if (_digitalLcdSprite != null) return _digitalLcdSprite;
+            _digitalLcdSprite = CreateRoundedRectSprite("HVW_Spr_DigitalLCD", 160, 96, 12f,
+                new Color(0.05f, 0.14f, 0.07f, 0.94f), new Color(0.24f, 0.74f, 0.34f, 0.92f), 2.5f);
+            return _digitalLcdSprite;
         }
 
         private static Texture2D NewHudTexture(string name, int w, int h)

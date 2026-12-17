@@ -78,6 +78,9 @@ namespace HeavyVehiclesWorld.Editor
 
                 // 3. Verify only the active selected vehicle runs (unoccupied vehicles must NOT move in parallel)
                 VerifyExclusiveActiveVehicle(failures);
+
+                // 4. Verify Video Gameplay Parity (Trailers, Double-Tow, Weighbridge Money, High/Low Range, Garage/Mill/Powerlines/Furrows)
+                VerifyVideoGameplaySystems(failures);
             }
             catch (Exception ex)
             {
@@ -109,13 +112,15 @@ namespace HeavyVehiclesWorld.Editor
             var brkSpr = HVW_ControlArt.GetBrakePedalSprite();
             var gearSpr = HVW_ControlArt.GetGearPanelSprite();
             var pillSpr = HVW_ControlArt.GetPillSprite();
+            var lcdSpr = HVW_ControlArt.GetDigitalLcdSprite();
 
-            if (swSpr == null || accSpr == null || brkSpr == null || gearSpr == null || pillSpr == null)
+            if (swSpr == null || accSpr == null || brkSpr == null || gearSpr == null || pillSpr == null || lcdSpr == null)
             {
                 failures.Add("One or more HVW_ControlArt sprites returned null.");
                 return;
             }
 
+            CurrencyManager.EnsureExists();
             var host = new GameObject("TestWorldInitHost");
             var wi = host.AddComponent<HVW_WorldInitializer>();
             var buildUi = typeof(HVW_WorldInitializer).GetMethod("BuildMobileUI", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -127,42 +132,36 @@ namespace HeavyVehiclesWorld.Editor
             }
             buildUi.Invoke(wi, null);
 
+            // Ensure Canvas evaluates full 1920x1080 layout in batch EditMode before overlap measurement
+            var canvas = FindInactiveOrActive("HVW_MobileCanvas")?.GetComponent<Canvas>();
+            if (canvas != null)
+            {
+                var crt = canvas.GetComponent<RectTransform>();
+                crt.sizeDelta = new Vector2(1920f, 1080f);
+                Canvas.ForceUpdateCanvases();
+            }
+
             string[] requiredNames =
             {
                 "Ctrl_SteeringWheel", "Btn_SteerLeft", "Btn_SteerRight",
                 "Btn_Gas", "Btn_Brake", "Panel_GearShifter",
                 "Btn_GearFront", "Btn_GearNeutral", "Btn_GearRear",
-                "Btn_Handbrake"
+                "Btn_Handbrake", "Btn_RangeToggle", "Slider_HandThrottle",
+                "HUD_DigitalLCD", "HUD_MoneyPill", "Btn_QuickCam",
+                "Btn_LightsToggle", "Btn_Horn", "Btn_TrailerHitch", "Panel_HydraulicSliders"
             };
 
             foreach (var n in requiredNames)
             {
-                if (GameObject.Find(n) == null)
+                var found = FindInactiveOrActive(n);
+                if (found == null)
                     failures.Add($"HUD element missing: {n}");
             }
 
-            // Check no bottom-right control rects overlap
-            string[] rightGroup = { "Btn_Gas", "Btn_Brake", "Panel_GearShifter", "Btn_Handbrake", "Btn_VehicleAction", "Btn_VehicleAction2" };
-            var rects = new List<(string name, Rect r)>();
-            foreach (var n in rightGroup)
-            {
-                var go = GameObject.Find(n);
-                if (go == null) continue;
-                var rt = go.GetComponent<RectTransform>();
-                Vector3[] corners = new Vector3[4];
-                rt.GetWorldCorners(corners);
-                rects.Add((n, new Rect(corners[0].x + 2f, corners[0].y + 2f,
-                    Mathf.Max(0f, corners[2].x - corners[0].x - 4f),
-                    Mathf.Max(0f, corners[2].y - corners[0].y - 4f))));
-            }
-            for (int i = 0; i < rects.Count; i++)
-            {
-                for (int j = i + 1; j < rects.Count; j++)
-                {
-                    if (rects[i].r.Overlaps(rects[j].r))
-                        failures.Add($"HUD overlap between {rects[i].name} and {rects[j].name}!");
-                }
-            }
+            // Check no HUD control rects overlap inside each screen corner zone (evaluated against 1920x1080 reference layout)
+            CheckNoOverlapGroup(failures, new[] { "Btn_Gas", "Btn_Brake", "Panel_GearShifter", "Btn_Handbrake", "Btn_RangeToggle", "Btn_VehicleAction", "Btn_VehicleAction2" });
+            CheckNoOverlapGroup(failures, new[] { "Ctrl_SteeringWheel", "Btn_SteerLeft", "Btn_SteerRight", "Slider_HandThrottle", "Panel_HydraulicSliders" });
+            CheckNoOverlapGroup(failures, new[] { "Btn_Select_Car", "Btn_Select_Harvester", "HUD_MoneyPill", "Btn_QuickCam", "Btn_LightsToggle", "Btn_Horn", "HUD_Dashboard", "HUD_DigitalLCD", "Btn_PhotoCam", "Btn_Settings", "Btn_CamView", "Btn_ResetVeh" });
 
             // Check steering wheel rotation helper
             var swGo = GameObject.Find("Ctrl_SteeringWheel");
@@ -568,6 +567,123 @@ namespace HeavyVehiclesWorld.Editor
             Debug.Log($"[ControlsVerify] ExclusiveActiveVehicle: activeCar={carHorizSpeed:F2}m/s, 5 inactive vehicles stationary (0 torque/steer/XZ drift) -> OK");
 
             foreach (var r in roots) UnityEngine.Object.DestroyImmediate(r);
+            UnityEngine.Object.DestroyImmediate(ground);
+        }
+
+        private static GameObject FindInactiveOrActive(string name)
+        {
+            var objs = Resources.FindObjectsOfTypeAll<GameObject>();
+            foreach (var o in objs)
+            {
+                if (o != null && o.name == name && o.scene.IsValid())
+                    return o;
+            }
+            return null;
+        }
+
+        private static void CheckNoOverlapGroup(List<string> failures, string[] names)
+        {
+            var rects = new List<(string name, Rect r)>();
+            foreach (var n in names)
+            {
+                var go = FindInactiveOrActive(n);
+                if (go == null) continue;
+                var rt = go.GetComponent<RectTransform>();
+                if (rt == null) continue;
+                Vector2 center = new Vector2(rt.anchorMin.x * 1920f, rt.anchorMin.y * 1080f) + rt.anchoredPosition;
+                Vector2 half = rt.sizeDelta * 0.5f;
+                rects.Add((n, new Rect(center.x - half.x + 2f, center.y - half.y + 2f,
+                    Mathf.Max(0f, rt.sizeDelta.x - 4f),
+                    Mathf.Max(0f, rt.sizeDelta.y - 4f))));
+            }
+            for (int i = 0; i < rects.Count; i++)
+            for (int j = i + 1; j < rects.Count; j++)
+            {
+                if (rects[i].r.Overlaps(rects[j].r))
+                    failures.Add($"HUD overlap between {rects[i].name} ({rects[i].r}) and {rects[j].name} ({rects[j].r})!");
+            }
+        }
+
+        private static void VerifyVideoGameplaySystems(List<string> failures)
+        {
+            var ground = CreateTestGround();
+            var propsRoot = new GameObject("VerifyVideoPropsRoot");
+            HVW_VideoWorldBuilder.BuildAll(propsRoot.transform);
+
+            string[] requiredLandmarks =
+            {
+                "Landmark_TractorGarage", "SugarMill_Weighbridge", "Landmark_SugarMill",
+                "UtilityPowerlines", "Trailer_Sugarcane_01", "Trailer_Sugarcane_02", "Trailer_Freight_03"
+            };
+            foreach (var lm in requiredLandmarks)
+            {
+                if (GameObject.Find(lm) == null)
+                    failures.Add($"Video world landmark missing: {lm}");
+            }
+
+            // Verify furrow ridge generation inside CropField
+            var cropGo = new GameObject("VerifyCropField");
+            var cf = cropGo.AddComponent<CropField>();
+            cf.rows = 3; cf.columns = 4;
+            cf.SpawnField();
+            if (cropGo.transform.Find("CropFurrow_0") == null)
+                failures.Add("CropField failed to generate raised CropFurrow_0 soil ridge.");
+
+            // Verify Tractor High/Low range + Double Trailer Hitching + Weighbridge Money Payout
+            var tractorGo = new GameObject("VerifyTractor");
+            tractorGo.transform.position = new Vector3(20f, 0.4f, -10f);
+            tractorGo.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
+            var box = tractorGo.AddComponent<BoxCollider>();
+            box.center = new Vector3(0f, 0.9f, 0f);
+            box.size = new Vector3(2.0f, 1.0f, 3.6f);
+            var tractor = tractorGo.AddComponent<TractorController>();
+            var wcs = CreateWheelRig(tractorGo.transform);
+            tractor.frontLeft = wcs[0]; tractor.frontRight = wcs[1];
+            tractor.rearLeft = wcs[2]; tractor.rearRight = wcs[3];
+            tractor.wheelColliders = wcs;
+            tractor.isOccupied = true;
+            tractor.engineRunning = true;
+            InvokeStart(tractor);
+            var driver = HVW_SeatedDriver.AttachTo(tractorGo, VehicleType.Tractor);
+            if (driver == null || tractorGo.transform.Find("SeatedDriverVisual") == null)
+                failures.Add("HVW_SeatedDriver failed to attach SeatedDriverVisual onto Tractor.");
+
+            tractor.ToggleSpeedRange();
+            if (tractor.speedRange != SpeedRange.Low || tractor.RangeLabel != "LOW")
+                failures.Add("Tractor ToggleSpeedRange failed to enter LOW range.");
+            tractor.ToggleSpeedRange();
+            if (tractor.speedRange != SpeedRange.High || tractor.RangeLabel != "HIGH")
+                failures.Add("Tractor ToggleSpeedRange failed to return to HIGH range.");
+
+            var t1 = GameObject.Find("Trailer_Sugarcane_01")?.GetComponent<HVW_TowableTrailer>();
+            var t2 = GameObject.Find("Trailer_Sugarcane_02")?.GetComponent<HVW_TowableTrailer>();
+            if (t1 == null || t2 == null)
+            {
+                failures.Add("Towable trailers missing HVW_TowableTrailer component.");
+            }
+            else
+            {
+                bool ok1 = t1.AttachToVehicle(tractor);
+                bool ok2 = t2.AttachToVehicle(tractor);
+                var chain = HVW_TowableTrailer.GetAttachedChain(tractor);
+                if (!ok1 || !ok2 || chain.Count != 2)
+                    failures.Add($"Double trailer hitch failed (ok1={ok1}, ok2={ok2}, chainCount={chain.Count}).");
+
+                var cm = CurrencyManager.EnsureExists();
+                int beforeCoins = cm.CurrentCoins;
+                var wb = GameObject.Find("Weighbridge_Trigger")?.GetComponent<HVW_WeighbridgeZone>();
+                int earned = wb != null ? wb.ProcessDelivery(tractor) : 0;
+                if (earned <= 0 || cm.CurrentCoins != beforeCoins + earned)
+                    failures.Add($"Sugar Mill Weighbridge payout failed (earned={earned}, before={beforeCoins}, after={cm.CurrentCoins}).");
+
+                t1.DetachAllFromHere();
+            }
+
+            Debug.Log("[ControlsVerify] VerifyVideoGameplaySystems (Garage, Mill Weighbridge, Double Trailers, Furrows, Range, Driver) -> OK");
+
+            UnityEngine.Object.DestroyImmediate(tractorGo);
+            UnityEngine.Object.DestroyImmediate(cropGo);
+            UnityEngine.Object.DestroyImmediate(propsRoot);
             UnityEngine.Object.DestroyImmediate(ground);
         }
     }

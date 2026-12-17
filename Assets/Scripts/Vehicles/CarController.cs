@@ -185,11 +185,13 @@ namespace HeavyVehiclesWorld.Vehicles
             else if (currentGear == GearState.Reverse)
             {
                 // Reverse accelerates backwards on ACC up to controlled reverse speed
-                appliedTorque = (currentSpeed < 34f) ? -throttle * motorTorque * torqueMult * 0.75f : 0f;
+                float revLimit = 34f * RangeMaxSpeedFactor;
+                appliedTorque = (currentSpeed < revLimit) ? -throttle * motorTorque * torqueMult * RangeTorqueMultiplier * 0.75f : 0f;
             }
             else // GearState.Drive (Front)
             {
-                appliedTorque = throttle * motorTorque * torqueMult;
+                float fwdLimit = speedRange == SpeedRange.Low ? 32f : 220f;
+                appliedTorque = (currentSpeed < fwdLimit) ? throttle * motorTorque * torqueMult * RangeTorqueMultiplier : 0f;
             }
 
             // Gentle stationary hold on flat/sloped ground when pedals are released in F/R

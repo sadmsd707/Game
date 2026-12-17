@@ -174,12 +174,14 @@ namespace HeavyVehiclesWorld.Vehicles
 
             float torqueMult    = engineTorqueCurve.Evaluate(engineRPM);
             float appliedTorque = 0f;
+            float fwdTopKmh     = 42f * RangeMaxSpeedFactor;
+            float revTopKmh     = 18f * RangeMaxSpeedFactor;
             if (gearEngaged && rawBrake <= 0.05f)
             {
-                if (currentGear == GearState.Reverse && currentSpeed < 18f)
-                    appliedTorque = -rawThrottle * motorTorque * torqueMult * clutchFactor * 0.75f;
-                else if (currentGear == GearState.Drive)
-                    appliedTorque = rawThrottle * motorTorque * torqueMult * clutchFactor;
+                if (currentGear == GearState.Reverse && currentSpeed < revTopKmh)
+                    appliedTorque = -rawThrottle * motorTorque * RangeTorqueMultiplier * torqueMult * clutchFactor * 0.75f;
+                else if (currentGear == GearState.Drive && currentSpeed < fwdTopKmh)
+                    appliedTorque = rawThrottle * motorTorque * RangeTorqueMultiplier * torqueMult * clutchFactor;
             }
 
             if (is4WD)

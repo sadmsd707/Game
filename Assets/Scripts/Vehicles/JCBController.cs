@@ -163,15 +163,15 @@ namespace HeavyVehiclesWorld.Vehicles
             else
                 currentGearIndex = 2;
 
-            float speedRatio = Mathf.Clamp01(rb.linearVelocity.magnitude / (topSpeedKmh / 3.6f));
+            float speedRatio = Mathf.Clamp01(rb.linearVelocity.magnitude / ((topSpeedKmh * RangeMaxSpeedFactor) / 3.6f));
             float appliedTorque = 0f;
-            if (currentGear == GearState.Drive && rawBrake <= 0.05f)
+            if (currentGear == GearState.Drive && rawBrake <= 0.05f && currentSpeed < topSpeedKmh * RangeMaxSpeedFactor)
             {
-                appliedTorque = rawThrottle * motorTorque * (1f - speedRatio * 0.4f);
+                appliedTorque = rawThrottle * motorTorque * RangeTorqueMultiplier * (1f - speedRatio * 0.4f);
             }
-            else if (currentGear == GearState.Reverse && rawBrake <= 0.05f && currentSpeed < 16f)
+            else if (currentGear == GearState.Reverse && rawBrake <= 0.05f && currentSpeed < 16f * RangeMaxSpeedFactor)
             {
-                appliedTorque = -rawThrottle * motorTorque * (1f - speedRatio * 0.4f) * 0.75f;
+                appliedTorque = -rawThrottle * motorTorque * RangeTorqueMultiplier * (1f - speedRatio * 0.4f) * 0.75f;
             }
 
             if (fourWheelDrive)

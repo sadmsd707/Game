@@ -156,7 +156,7 @@ namespace HeavyVehiclesWorld.Vehicles
 
         public void ApplyTrackTorques()
         {
-            float topSpeedMs = topSpeedKmh / 3.6f;
+            float topSpeedMs = (topSpeedKmh * RangeMaxSpeedFactor) / 3.6f;
             float speedRatio = Mathf.Clamp01(rb.linearVelocity.magnitude / topSpeedMs);
 
             if (brakeInput > 0.05f)
@@ -182,7 +182,7 @@ namespace HeavyVehiclesWorld.Vehicles
         {
             if (wheels == null) return;
 
-            float torque = Mathf.Abs(input) > 0.05f ? input * trackMotorTorque * (1f - speedRatio * 0.3f) : 0f;
+            float torque = Mathf.Abs(input) > 0.05f ? input * trackMotorTorque * RangeTorqueMultiplier * (1f - speedRatio * 0.3f) : 0f;
             float brake  = Mathf.Abs(input) <= 0.05f ? trackBrakeTorque : 0f;
 
             foreach (var wc in wheels)

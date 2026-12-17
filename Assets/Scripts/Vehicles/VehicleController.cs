@@ -21,6 +21,12 @@ namespace HeavyVehiclesWorld.Vehicles
         Drive
     }
 
+    public enum SpeedRange
+    {
+        High,
+        Low
+    }
+
     [RequireComponent(typeof(Rigidbody))]
     [RequireComponent(typeof(AudioSource))]
     public abstract class VehicleController : MonoBehaviour
@@ -33,6 +39,7 @@ namespace HeavyVehiclesWorld.Vehicles
         [Header("State")]
         public bool engineRunning;
         public GearState currentGear = GearState.Neutral;
+        public SpeedRange speedRange = SpeedRange.High;
         [Range(0f, 100f)] public float fuelLevel = 100f;
         [Range(0f, 100f)] public float damageLevel = 0f;
         public bool isOccupied;
@@ -46,6 +53,10 @@ namespace HeavyVehiclesWorld.Vehicles
         public float CurrentFuel => fuelLevel;
         public float MaxFuel => 100f;
         public GearState CurrentGear => currentGear;
+        public string DirectionLabel => currentGear == GearState.Drive ? "FORWARD" : (currentGear == GearState.Reverse ? "REVERSE" : "NEUTRAL");
+        public string RangeLabel => speedRange == SpeedRange.Low ? "LOW" : "HIGH";
+        public float RangeTorqueMultiplier => speedRange == SpeedRange.Low ? 1.55f : 1.0f;
+        public float RangeMaxSpeedFactor => speedRange == SpeedRange.Low ? 0.42f : 1.0f;
         public string VehicleName => !string.IsNullOrEmpty(name) ? name : vehicleType.ToString();
         public float MaxRPM => maxRPM;
         public float CurrentRPM => engineRPM;
@@ -166,6 +177,16 @@ namespace HeavyVehiclesWorld.Vehicles
         public virtual void SetGear(GearState gear)
         {
             currentGear = gear;
+        }
+
+        public virtual void SetSpeedRange(SpeedRange range)
+        {
+            speedRange = range;
+        }
+
+        public virtual void ToggleSpeedRange()
+        {
+            speedRange = (speedRange == SpeedRange.High) ? SpeedRange.Low : SpeedRange.High;
         }
 
         // ── Helper ────────────────────────────────────────────────────────

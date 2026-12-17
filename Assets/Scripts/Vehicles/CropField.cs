@@ -47,14 +47,30 @@ namespace HeavyVehiclesWorld.Vehicles
             harvestedMask   = new bool[rows * columns];
             _cropInstances  = new GameObject[rows, columns];
 
+            // Build raised plowed dark-soil crop furrows beneath each crop row
+            EnsureSharedWheatAssets();
             for (int r = 0; r < rows; r++)
             {
+                float rowZ = r * rowSpacing - (rows * rowSpacing) * 0.5f;
+                var ridge = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                ridge.name = $"CropFurrow_{r}";
+                ridge.transform.SetParent(transform, false);
+                ridge.transform.localPosition = new Vector3(0f, 0.04f, rowZ);
+                ridge.transform.localScale = new Vector3(columns * columnSpacing + 0.8f, 0.14f, Mathf.Max(0.45f, rowSpacing * 0.56f));
+                ridge.GetComponent<Renderer>().sharedMaterial = _sharedFurrowMat;
+                var rc = ridge.GetComponent<Collider>();
+                if (rc != null)
+                {
+                    if (Application.isPlaying) Destroy(rc);
+                    else DestroyImmediate(rc);
+                }
+
                 for (int c = 0; c < columns; c++)
                 {
                     Vector3 localPos = new Vector3(
                         c * columnSpacing - (columns * columnSpacing) * 0.5f,
-                        0f,
-                        r * rowSpacing   - (rows   * rowSpacing)   * 0.5f);
+                        0.09f,
+                        rowZ);
 
                     GameObject crop;
                     if (prefab != null)
@@ -76,6 +92,7 @@ namespace HeavyVehiclesWorld.Vehicles
 
         private static Mesh _sharedWheatMesh;
         private static Material _sharedWheatMat;
+        private static Material _sharedFurrowMat;
 
         private GameObject CreateProceduralWheatStalk()
         {
@@ -127,12 +144,12 @@ namespace HeavyVehiclesWorld.Vehicles
                 {
                     float ox = offsets[s].x;
                     float oz = offsets[s].y;
-                    float h = 0.85f + (s % 3) * 0.10f;
-                    float tiltX = ox * 0.55f;
-                    float tiltZ = oz * 0.55f;
-                    float baseR = 0.016f;
-                    float headR = 0.042f;
-                    int segs = 3; // triangular prism stalk + plump ear -> very lightweight & organic silhouette
+                    float h = 1.25f + (s % 3) * 0.16f;
+                    float tiltX = ox * 0.45f;
+                    float tiltZ = oz * 0.45f;
+                    float baseR = 0.022f;
+                    float headR = 0.056f;
+                    int segs = 3; // triangular prism stalk + lush ear/leaf canopy -> crisp agricultural sugarcane/wheat silhouette
 
                     int baseStart = verts.Count;
                     float[] ringH = { 0f, h * 0.68f, h * 0.82f, h };
@@ -185,13 +202,13 @@ namespace HeavyVehiclesWorld.Vehicles
                     enableInstancing = true
                 };
 
-                // Vertical straw-green to warm golden-wheat ear gradient texture
+                // Vertical rich emerald sugarcane/stalk stem -> golden-green mature canopy gradient
                 int th = 32;
                 var grad = new Texture2D(1, th, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
                 for (int y = 0; y < th; y++)
                 {
                     float t = y / (float)(th - 1);
-                    Color c = Color.Lerp(new Color(0.36f, 0.38f, 0.14f), new Color(0.86f, 0.69f, 0.26f), Mathf.SmoothStep(0.1f, 0.85f, t));
+                    Color c = Color.Lerp(new Color(0.20f, 0.38f, 0.12f), new Color(0.68f, 0.66f, 0.22f), Mathf.SmoothStep(0.15f, 0.90f, t));
                     grad.SetPixel(0, y, c);
                 }
                 grad.Apply();
@@ -199,8 +216,35 @@ namespace HeavyVehiclesWorld.Vehicles
                 if (_sharedWheatMat.HasProperty("_BaseMap")) _sharedWheatMat.SetTexture("_BaseMap", grad);
                 if (_sharedWheatMat.HasProperty("_MainTex")) _sharedWheatMat.SetTexture("_MainTex", grad);
                 if (_sharedWheatMat.HasProperty("_BaseColor")) _sharedWheatMat.SetColor("_BaseColor", Color.white);
-                if (_sharedWheatMat.HasProperty("_Smoothness")) _sharedWheatMat.SetFloat("_Smoothness", 0.12f);
+                if (_sharedWheatMat.HasProperty("_Smoothness")) _sharedWheatMat.SetFloat("_Smoothness", 0.18f);
                 if (_sharedWheatMat.HasProperty("_Metallic")) _sharedWheatMat.SetFloat("_Metallic", 0f);
+            }
+
+            if (_sharedFurrowMat == null)
+            {
+                Shader safeShader = Shader.Find("Universal Render Pipeline/Lit")
+                                 ?? Shader.Find("Universal Render Pipeline/Simple Lit")
+                                 ?? Shader.Find("Standard");
+                _sharedFurrowMat = new Material(safeShader)
+                {
+                    name = "M_PlowedFurrowSoil",
+                    enableInstancing = true
+                };
+                var dirtDiff = Resources.Load<Texture2D>("Terrain/dirt_diff_1k");
+                var dirtNor  = Resources.Load<Texture2D>("Terrain/dirt_nor_1k");
+                if (dirtDiff != null && _sharedFurrowMat.HasProperty("_BaseMap"))
+                {
+                    _sharedFurrowMat.SetTexture("_BaseMap", dirtDiff);
+                    _sharedFurrowMat.SetTextureScale("_BaseMap", new Vector2(18f, 1.2f));
+                }
+                if (dirtNor != null && _sharedFurrowMat.HasProperty("_BumpMap"))
+                {
+                    _sharedFurrowMat.SetTexture("_BumpMap", dirtNor);
+                    _sharedFurrowMat.SetTextureScale("_BumpMap", new Vector2(18f, 1.2f));
+                    _sharedFurrowMat.EnableKeyword("_NORMALMAP");
+                }
+                if (_sharedFurrowMat.HasProperty("_BaseColor")) _sharedFurrowMat.SetColor("_BaseColor", new Color(0.36f, 0.25f, 0.16f));
+                if (_sharedFurrowMat.HasProperty("_Smoothness")) _sharedFurrowMat.SetFloat("_Smoothness", 0.08f);
             }
         }
 

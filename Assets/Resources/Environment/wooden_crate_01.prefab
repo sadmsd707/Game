@@ -1,6 +1,6 @@
 %YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
---- !u!1 &5362312134142472153
+--- !u!1 &6490841245797641087
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -8,7 +8,7 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 4846098789925466718}
+  - component: {fileID: 8909417710187070044}
   m_Layer: 0
   m_Name: wooden_crate_01
   m_TagString: Untagged
@@ -16,29 +16,29 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!4 &4846098789925466718
+--- !u!4 &8909417710187070044
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 5362312134142472153}
+  m_GameObject: {fileID: 6490841245797641087}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
-  - {fileID: 3224749416934450748}
+  - {fileID: 5131391801844153888}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1001 &7312088926735347320
+--- !u!1001 &1049060575564510820
 PrefabInstance:
   m_ObjectHideFlags: 0
   serializedVersion: 2
   m_Modification:
     serializedVersion: 3
-    m_TransformParent: {fileID: 4846098789925466718}
+    m_TransformParent: {fileID: 8909417710187070044}
     m_Modifications:
     - target: {fileID: -3910990755373119420, guid: 1615ad1b897c870468cf561643921af8, type: 3}
       propertyPath: m_LocalScale.x
@@ -113,8 +113,8 @@ PrefabInstance:
     m_AddedGameObjects: []
     m_AddedComponents: []
   m_SourcePrefab: {fileID: -4161369568681901532, guid: 1615ad1b897c870468cf561643921af8, type: 3}
---- !u!4 &3224749416934450748 stripped
+--- !u!4 &5131391801844153888 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -3910990755373119420, guid: 1615ad1b897c870468cf561643921af8, type: 3}
-  m_PrefabInstance: {fileID: 7312088926735347320}
+  m_PrefabInstance: {fileID: 1049060575564510820}
   m_PrefabAsset: {fileID: 0}
