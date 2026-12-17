@@ -140,22 +140,21 @@ namespace HeavyVehiclesWorld.Vehicles
             float rawThrottle = InputManagerProxy.Throttle;
             float rawBrake    = InputManagerProxy.Brake;
 
-            // Seamless auto-reverse when stopped
-            if (currentSpeed < 1.5f && rawBrake > 0.1f && rawThrottle < 0.05f)
-            {
-                currentGearIndex = 0; // Reverse
-            }
-            else if (rawThrottle > 0.1f && currentGearIndex == 0)
-            {
-                currentGearIndex = 2; // 1st forward gear
-            }
+            throttleInput = rawThrottle;
+            brakeInput    = rawBrake;
+            throttlePedal = rawThrottle;
 
-            throttlePedal = (currentGearIndex == 0) ? rawBrake : rawThrottle;
-            float brakeInput = (currentGearIndex == 0) ? rawThrottle : rawBrake;
+            // Explicit gear selection controlled by Front / Neutral / Rear selector
+            if (currentGear == GearState.Reverse)
+                currentGearIndex = 0;
+            else if (currentGear == GearState.Neutral)
+                currentGearIndex = 1;
+            else if (currentGearIndex < 2)
+                currentGearIndex = 2;
 
             // Clutch reduces torque transfer: fully depressed = 0 torque
             float clutchFactor = 1f - Mathf.Clamp01(clutchPedal);
-            bool  gearEngaged  = inGear && currentGearIndex != 1;
+            bool  gearEngaged  = inGear && currentGear != GearState.Neutral;
 
             float ratio    = (gearRatios != null && currentGearIndex < gearRatios.Length) ? gearRatios[currentGearIndex] : 1f;
             float wheelRPM = (rearLeft != null) ? WheelPhysicsHelper.GetWheelRPM(rearLeft) : 0f;
@@ -164,13 +163,18 @@ namespace HeavyVehiclesWorld.Vehicles
                 idleRPM, maxRPM);
 
             // Throttle pedal sets desired RPM; actual power is from that RPM + torque curve
-            float desiredRPM = idleRPM + throttlePedal * (maxRPM - idleRPM);
+            float desiredRPM = idleRPM + rawThrottle * (maxRPM - idleRPM);
             engineRPM = Mathf.Lerp(engineRPM, desiredRPM, Time.fixedDeltaTime * 10f);
 
             float torqueMult    = engineTorqueCurve.Evaluate(engineRPM);
-            float appliedTorque = gearEngaged
-                ? throttlePedal * motorTorque * torqueMult * clutchFactor
-                : 0f;
+            float appliedTorque = 0f;
+            if (gearEngaged && rawBrake <= 0.05f)
+            {
+                if (currentGear == GearState.Reverse && currentSpeed < 18f)
+                    appliedTorque = -rawThrottle * motorTorque * torqueMult * clutchFactor * 0.75f;
+                else if (currentGear == GearState.Drive)
+                    appliedTorque = rawThrottle * motorTorque * torqueMult * clutchFactor;
+            }
 
             if (is4WD)
             {
@@ -187,9 +191,12 @@ namespace HeavyVehiclesWorld.Vehicles
             }
 
             // Brakes
+            float activeBrake = rawBrake > 0.05f
+                ? rawBrake * maxBrakeTorque
+                : (currentGear != GearState.Neutral && rawThrottle < 0.02f && currentSpeed < 0.8f ? 1200f : 0f);
             WheelPhysicsHelper.ApplyBrakeTorque(
                 new[] { frontLeft, frontRight, rearLeft, rearRight },
-                brakeInput * maxBrakeTorque);
+                activeBrake);
 
             // Handbrake (rear wheels)
             if (InputManagerProxy.HandBrake > 0.5f)

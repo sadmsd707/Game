@@ -146,21 +146,27 @@ namespace HeavyVehiclesWorld.Vehicles
             float rawThrottle = InputManagerProxy.Throttle;
             float rawBrake    = InputManagerProxy.Brake;
 
-            // Seamless auto-reverse when stopped
-            if (currentSpeed < 1.5f && rawBrake > 0.1f && rawThrottle < 0.05f)
-            {
-                currentGearIndex = 0; // Reverse
-            }
-            else if (rawThrottle > 0.1f && currentGearIndex == 0)
-            {
-                currentGearIndex = 2; // Forward
-            }
+            throttleInput = rawThrottle;
+            brakeInput    = rawBrake;
 
-            float throttle   = (currentGearIndex == 0) ? rawBrake : rawThrottle;
-            float brakeInput = (currentGearIndex == 0) ? rawThrottle : rawBrake;
+            // Explicit gear selection controlled by Front / Neutral / Rear selector
+            if (currentGear == GearState.Reverse)
+                currentGearIndex = 0;
+            else if (currentGear == GearState.Neutral)
+                currentGearIndex = 1;
+            else
+                currentGearIndex = 2;
 
             float speedRatio = Mathf.Clamp01(rb.linearVelocity.magnitude / (topSpeedKmh / 3.6f));
-            float appliedTorque = (currentGearIndex == 1) ? 0f : throttle * motorTorque * (1f - speedRatio * 0.4f);
+            float appliedTorque = 0f;
+            if (currentGear == GearState.Drive && rawBrake <= 0.05f)
+            {
+                appliedTorque = rawThrottle * motorTorque * (1f - speedRatio * 0.4f);
+            }
+            else if (currentGear == GearState.Reverse && rawBrake <= 0.05f && currentSpeed < 16f)
+            {
+                appliedTorque = -rawThrottle * motorTorque * (1f - speedRatio * 0.4f) * 0.75f;
+            }
 
             if (fourWheelDrive)
             {
@@ -173,8 +179,11 @@ namespace HeavyVehiclesWorld.Vehicles
                 WheelPhysicsHelper.ApplyMotorTorque(new[] { wheelFL, wheelFR }, 0f);
             }
 
-            // Service brakes
-            WheelPhysicsHelper.ApplyBrakeTorque(new[] { wheelFL, wheelFR, wheelRL, wheelRR }, brakeInput * maxBrakeTorque);
+            // Service brakes + standstill hold when idle in gear
+            float serviceBrake = rawBrake > 0.05f
+                ? rawBrake * maxBrakeTorque
+                : (currentGear != GearState.Neutral && rawThrottle < 0.02f && currentSpeed < 0.8f ? 1800f : 0f);
+            WheelPhysicsHelper.ApplyBrakeTorque(new[] { wheelFL, wheelFR, wheelRL, wheelRR }, serviceBrake);
 
             // Handbrake (rear wheels)
             if (InputManagerProxy.HandBrake > 0.5f)
@@ -393,15 +402,15 @@ namespace HeavyVehiclesWorld.Vehicles
             var input = InputManager.Instance;
             if (input == null) return;
 
-            // Joystick manual adjustments when stationary
-            if (Mathf.Abs(input.LeftJoystick.y) > 0.1f)
+            // Right joystick controls articulated arm without interfering with driving steering
+            if (Mathf.Abs(input.RightJoystick.y) > 0.1f)
             {
-                loaderBoomAngle += input.LeftJoystick.y * loaderSpeed * Time.deltaTime;
+                loaderBoomAngle += input.RightJoystick.y * loaderSpeed * Time.deltaTime;
                 loaderBoomAngle = Mathf.Clamp(loaderBoomAngle, -10f, 45f);
             }
-            if (Mathf.Abs(input.LeftJoystick.x) > 0.1f)
+            if (Mathf.Abs(input.RightJoystick.x) > 0.1f)
             {
-                loaderBucketAngle += input.LeftJoystick.x * loaderSpeed * Time.deltaTime;
+                loaderBucketAngle += input.RightJoystick.x * loaderSpeed * Time.deltaTime;
                 loaderBucketAngle = Mathf.Clamp(loaderBucketAngle, -35f, 45f);
             }
         }
@@ -421,7 +430,7 @@ namespace HeavyVehiclesWorld.Vehicles
                 engineAudioSource.Play();
             }
 
-            float load = Mathf.Clamp01(Mathf.Abs(currentSpeed) / topSpeedKmh);
+            float load = Mathf.Max(Mathf.Clamp01(Mathf.Abs(currentSpeed) / topSpeedKmh), Mathf.Abs(throttleInput) * 0.65f);
             float rpmRatio = Mathf.Lerp(0.2f, 1.0f, load + (_isPerformingDigCycle ? 0.35f : 0f));
             engineAudioSource.pitch = Mathf.Lerp(0.70f, 1.80f, rpmRatio);
             engineAudioSource.volume = Mathf.Lerp(0.40f, 0.88f, 0.4f + 0.6f * Mathf.Abs(InputManagerProxy.Throttle));

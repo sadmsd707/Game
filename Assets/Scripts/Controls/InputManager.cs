@@ -103,24 +103,28 @@ namespace HeavyVehiclesWorld.Controls
             LeftJoystick  = player.Move.ReadValue<Vector2>();
             RightJoystick = vehicle.ArmControl.ReadValue<Vector2>();
 
-            // Apply Mobile Overrides if active
-            if (Mathf.Abs(MobileThrottle) > 0.01f || Mathf.Abs(MobileBrake) > 0.01f || Mathf.Abs(MobileSteer) > 0.01f || MobileHandbrake > 0.01f || MobileLeftJoystick.sqrMagnitude > 0.01f || MobileRightJoystick.sqrMagnitude > 0.01f)
+            // Apply Mobile Overrides if active (additive clamp so keyboard + touch don't drop small analog steer)
+            if (Mathf.Abs(MobileThrottle) > 0.01f)
+                Throttle = Mathf.Clamp01(Mathf.Max(Throttle, MobileThrottle));
+            if (Mathf.Abs(MobileBrake) > 0.01f)
+                Brake = Mathf.Clamp01(Mathf.Max(Brake, MobileBrake));
+            if (Mathf.Abs(MobileSteer) > 0.01f)
             {
-                if (Mathf.Abs(MobileThrottle) > 0.01f) Throttle = MobileThrottle;
-                if (Mathf.Abs(MobileBrake) > 0.01f) Brake = MobileBrake;
-                if (Mathf.Abs(MobileSteer) > 0.01f)
-                {
-                    Steer = MobileSteer;
-                    MoveX = MobileSteer;
-                }
-                if (MobileHandbrake > 0.01f) Handbrake = MobileHandbrake;
-                MoveY = Throttle - Brake;
-
-                if (MobileLeftJoystick.sqrMagnitude > 0.01f) LeftJoystick = MobileLeftJoystick;
-                else LeftJoystick = new Vector2(Steer, MoveY);
-
-                if (MobileRightJoystick.sqrMagnitude > 0.01f) RightJoystick = MobileRightJoystick;
+                Steer = Mathf.Clamp(MobileSteer, -1f, 1f);
+                MoveX = Steer;
             }
+            if (MobileHandbrake > 0.01f)
+                Handbrake = MobileHandbrake;
+
+            MoveY = Throttle - Brake;
+
+            if (MobileLeftJoystick.sqrMagnitude > 0.01f)
+                LeftJoystick = MobileLeftJoystick;
+            else
+                LeftJoystick = new Vector2(Steer, MoveY);
+
+            if (MobileRightJoystick.sqrMagnitude > 0.01f)
+                RightJoystick = MobileRightJoystick;
         }
 
         private void ReadButtons()

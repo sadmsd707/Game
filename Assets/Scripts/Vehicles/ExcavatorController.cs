@@ -116,20 +116,34 @@ namespace HeavyVehiclesWorld.Vehicles
 
         public void ReadTrackInput()
         {
-            float throttle = InputManagerProxy.Throttle - InputManagerProxy.Brake;
-            float steer    = InputManagerProxy.Steer;
+            float rawThrottle = InputManagerProxy.Throttle;
+            float rawBrake    = InputManagerProxy.Brake;
+            float steer       = InputManagerProxy.Steer;
 
-            if (Mathf.Abs(throttle) < 0.05f && Mathf.Abs(steer) > 0.05f)
+            throttleInput = rawThrottle;
+            brakeInput    = rawBrake;
+
+            if (rawBrake > 0.05f || currentGear == GearState.Neutral)
             {
-                // In-place counter-rotation (tank spin)
-                _leftTrackInput  = steer;
-                _rightTrackInput = -steer;
+                _leftTrackInput  = 0f;
+                _rightTrackInput = 0f;
             }
             else
             {
-                // Forward/reverse differential drive
-                _leftTrackInput  = Mathf.Clamp(throttle + steer * 0.6f, -1f, 1f);
-                _rightTrackInput = Mathf.Clamp(throttle - steer * 0.6f, -1f, 1f);
+                float signedThrottle = (currentGear == GearState.Reverse) ? -rawThrottle : rawThrottle;
+                if (Mathf.Abs(rawThrottle) < 0.05f && Mathf.Abs(steer) > 0.05f)
+                {
+                    // In-place counter-rotation (tank spin)
+                    _leftTrackInput  = steer;
+                    _rightTrackInput = -steer;
+                }
+                else
+                {
+                    // Differential drive; flip turn direction in Rear so steering right swings rear right
+                    float turnDir = (currentGear == GearState.Reverse) ? -steer : steer;
+                    _leftTrackInput  = Mathf.Clamp(signedThrottle + turnDir * 0.6f, -1f, 1f);
+                    _rightTrackInput = Mathf.Clamp(signedThrottle - turnDir * 0.6f, -1f, 1f);
+                }
             }
 
             currentSpeed = rb.linearVelocity.magnitude * 3.6f;
@@ -140,8 +154,15 @@ namespace HeavyVehiclesWorld.Vehicles
             float topSpeedMs = topSpeedKmh / 3.6f;
             float speedRatio = Mathf.Clamp01(rb.linearVelocity.magnitude / topSpeedMs);
 
-            ApplyToTrack(leftTrackWheels, _leftTrackInput, speedRatio);
-            ApplyToTrack(rightTrackWheels, _rightTrackInput, speedRatio);
+            if (brakeInput > 0.05f)
+            {
+                LockTracks(brakeInput * trackBrakeTorque);
+            }
+            else
+            {
+                ApplyToTrack(leftTrackWheels, _leftTrackInput, speedRatio);
+                ApplyToTrack(rightTrackWheels, _rightTrackInput, speedRatio);
+            }
 
             // Handbrake locks both tracks completely
             if (InputManagerProxy.HandBrake > 0.5f)
@@ -361,9 +382,9 @@ namespace HeavyVehiclesWorld.Vehicles
             {
                 RotateCabin(input.RightJoystick.x * cabinRotateSpeed * Time.deltaTime);
             }
-            if (Mathf.Abs(input.LeftJoystick.y) > 0.1f)
+            if (Mathf.Abs(input.RightJoystick.y) > 0.1f)
             {
-                boomAngle += input.LeftJoystick.y * armSpeed * Time.deltaTime;
+                boomAngle += input.RightJoystick.y * armSpeed * Time.deltaTime;
                 boomAngle = Mathf.Clamp(boomAngle, -15f, 65f);
             }
         }
@@ -383,7 +404,7 @@ namespace HeavyVehiclesWorld.Vehicles
                 engineAudioSource.Play();
             }
 
-            float load = Mathf.Clamp01(Mathf.Abs(currentSpeed) / topSpeedKmh);
+            float load = Mathf.Max(Mathf.Clamp01(Mathf.Abs(currentSpeed) / topSpeedKmh), Mathf.Abs(throttleInput) * 0.65f);
             float rpmRatio = Mathf.Lerp(0.25f, 1.0f, load + (_isPerformingDigCycle ? 0.4f : 0f));
             engineAudioSource.pitch = Mathf.Lerp(0.65f, 1.85f, rpmRatio);
             engineAudioSource.volume = Mathf.Lerp(0.40f, 0.90f, 0.4f + 0.6f * Mathf.Abs(InputManagerProxy.Throttle));

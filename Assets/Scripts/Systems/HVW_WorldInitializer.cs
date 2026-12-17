@@ -36,6 +36,15 @@ namespace HeavyVehiclesWorld.Systems
         private Text _gfxQualityStatusText;
         private Text _fpsCapStatusText;
 
+        private HVW_SteeringWheelControl _steeringWheelControl;
+        private Image _gearFrontImg;
+        private Image _gearNeutralImg;
+        private Image _gearRearImg;
+        private Text  _gearFrontTxt;
+        private Text  _gearNeutralTxt;
+        private Text  _gearRearTxt;
+        private GearState _lastHudGear = (GearState)(-1);
+
         private bool _steerLeftHeld;
         private bool _steerRightHeld;
         private bool _accelHeld;
@@ -1258,53 +1267,76 @@ namespace HeavyVehiclesWorld.Systems
 
             canvasGo.AddComponent<GraphicRaycaster>();
 
-            // ── Left: Steering Controls ───────────────────────────────────────
-            CreateTouchButton(canvasGo, "Btn_SteerLeft", "◀ STEER",
-                new Vector2(0f, 0f), new Vector2(140f, 130f), new Vector2(160f, 150f),
-                new Color(0.15f, 0.18f, 0.22f, 0.85f),
+            // ── Left: Interactive Steering Wheel & Left/Right Steer Pads ──────
+            var wheelGo = new GameObject("Ctrl_SteeringWheel");
+            wheelGo.transform.SetParent(canvasGo.transform, false);
+            var wheelRect = wheelGo.AddComponent<RectTransform>();
+            wheelRect.anchorMin = new Vector2(0f, 0f);
+            wheelRect.anchorMax = new Vector2(0f, 0f);
+            wheelRect.anchoredPosition = new Vector2(205f, 195f);
+            wheelRect.sizeDelta = new Vector2(224f, 224f);
+            var wheelImg = wheelGo.AddComponent<Image>();
+            wheelImg.sprite = HVW_ControlArt.GetSteeringWheelSprite();
+            wheelImg.preserveAspect = true;
+            wheelImg.color = Color.white;
+            _steeringWheelControl = wheelGo.AddComponent<HVW_SteeringWheelControl>();
+
+            CreateTouchButton(canvasGo, "Btn_SteerLeft", "◀ LEFT",
+                new Vector2(0f, 0f), new Vector2(122f, 50f), new Vector2(124f, 48f),
+                new Color(0.14f, 0.18f, 0.24f, 0.94f),
                 () => { _steerLeftHeld = true; HVW_DiagnosticsOverlay.IsSteerLeftPointerDown = true; },
-                () => { _steerLeftHeld = false; HVW_DiagnosticsOverlay.IsSteerLeftPointerDown = false; });
+                () => { _steerLeftHeld = false; HVW_DiagnosticsOverlay.IsSteerLeftPointerDown = false; },
+                HVW_ControlArt.GetPillSprite(), 0.94f, 16);
 
-            CreateTouchButton(canvasGo, "Btn_SteerRight", "STEER ▶",
-                new Vector2(0f, 0f), new Vector2(320f, 130f), new Vector2(160f, 150f),
-                new Color(0.15f, 0.18f, 0.22f, 0.85f),
+            CreateTouchButton(canvasGo, "Btn_SteerRight", "RIGHT ▶",
+                new Vector2(0f, 0f), new Vector2(288f, 50f), new Vector2(124f, 48f),
+                new Color(0.14f, 0.18f, 0.24f, 0.94f),
                 () => { _steerRightHeld = true; HVW_DiagnosticsOverlay.IsSteerRightPointerDown = true; },
-                () => { _steerRightHeld = false; HVW_DiagnosticsOverlay.IsSteerRightPointerDown = false; });
+                () => { _steerRightHeld = false; HVW_DiagnosticsOverlay.IsSteerRightPointerDown = false; },
+                HVW_ControlArt.GetPillSprite(), 0.94f, 16);
 
-            // ── Right: Pedals & Handbrake ─────────────────────────────────────
-            // Gas Pedal (Large Green)
-            CreateTouchButton(canvasGo, "Btn_Gas", "GAS / ACCEL\n▲",
-                new Vector2(1f, 0f), new Vector2(-130f, 150f), new Vector2(140f, 190f),
-                new Color(0.12f, 0.65f, 0.25f, 0.90f),
+            // ── Right: ACC Pedal, STOP Pedal, Gear Shifter (F/N/R), & Park ─────
+            // ACC Accelerator Pedal (far right)
+            CreateTouchButton(canvasGo, "Btn_Gas", "ACC",
+                new Vector2(1f, 0f), new Vector2(-96f, 130f), new Vector2(122f, 196f),
+                new Color(0.90f, 0.94f, 0.90f, 0.98f),
                 () => { _accelHeld = true; HVW_DiagnosticsOverlay.IsGasPointerDown = true; },
-                () => { _accelHeld = false; HVW_DiagnosticsOverlay.IsGasPointerDown = false; });
+                () => { _accelHeld = false; HVW_DiagnosticsOverlay.IsGasPointerDown = false; },
+                HVW_ControlArt.GetAccelPedalSprite(), 0.93f, 22);
 
-            // Brake / Reverse Pedal (Red)
-            CreateTouchButton(canvasGo, "Btn_Brake", "BRAKE / REV\n▼",
-                new Vector2(1f, 0f), new Vector2(-280f, 135f), new Vector2(130f, 160f),
-                new Color(0.78f, 0.18f, 0.18f, 0.90f),
+            // STOP Service Brake Pedal
+            CreateTouchButton(canvasGo, "Btn_Brake", "STOP",
+                new Vector2(1f, 0f), new Vector2(-240f, 118f), new Vector2(138f, 172f),
+                new Color(0.92f, 0.88f, 0.88f, 0.98f),
                 () => { _brakeHeld = true; HVW_DiagnosticsOverlay.IsBrakePointerDown = true; },
-                () => { _brakeHeld = false; HVW_DiagnosticsOverlay.IsBrakePointerDown = false; });
+                () => { _brakeHeld = false; HVW_DiagnosticsOverlay.IsBrakePointerDown = false; },
+                HVW_ControlArt.GetBrakePedalSprite(), 0.93f, 22);
 
-            // Handbrake (Yellow/Orange)
-            CreateTouchButton(canvasGo, "Btn_Handbrake", "STOP / HB\n🛑",
-                new Vector2(1f, 0f), new Vector2(-420f, 115f), new Vector2(120f, 120f),
-                new Color(0.85f, 0.55f, 0.10f, 0.85f),
+            // Front / Neutral / Rear Gear Shifter Gate
+            BuildGearShifterPanel(canvasGo);
+
+            // Park / Handbrake Hold Button
+            CreateTouchButton(canvasGo, "Btn_Handbrake", "P\nPARK",
+                new Vector2(1f, 0f), new Vector2(-494f, 68f), new Vector2(78f, 76f),
+                new Color(0.75f, 0.45f, 0.10f, 0.94f),
                 () => { _handbrakeHeld = true; },
-                () => { _handbrakeHeld = false; });
+                () => { _handbrakeHeld = false; },
+                HVW_ControlArt.GetPillSprite(), 0.94f, 15);
 
             // Vehicle Action Button 1 (Dump Bed / Loader / Plough / Header)
             _actionButtonGo = CreateClickButton(canvasGo, "Btn_VehicleAction", "ACTION",
-                new Vector2(1f, 0f), new Vector2(-130f, 290f), new Vector2(140f, 55f),
-                new Color(0.92f, 0.45f, 0.12f, 0.92f),
-                () => { TriggerVehicleAction(1); });
+                new Vector2(1f, 0f), new Vector2(-96f, 286f), new Vector2(144f, 52f),
+                new Color(0.92f, 0.45f, 0.12f, 0.94f),
+                () => { TriggerVehicleAction(1); },
+                HVW_ControlArt.GetPillSprite());
             _actionButtonLabel = _actionButtonGo.GetComponentInChildren<Text>();
 
             // Vehicle Action Button 2 (Digging / Slew / Auger)
             _actionButtonGo2 = CreateClickButton(canvasGo, "Btn_VehicleAction2", "ACTION 2",
-                new Vector2(1f, 0f), new Vector2(-130f, 360f), new Vector2(140f, 55f),
-                new Color(0.15f, 0.65f, 0.95f, 0.92f),
-                () => { TriggerVehicleAction(2); });
+                new Vector2(1f, 0f), new Vector2(-96f, 348f), new Vector2(144f, 52f),
+                new Color(0.15f, 0.65f, 0.95f, 0.94f),
+                () => { TriggerVehicleAction(2); },
+                HVW_ControlArt.GetPillSprite());
             _actionButtonLabel2 = _actionButtonGo2.GetComponentInChildren<Text>();
 
             // ── Top Toolbar: Vehicle Switcher (Row 1: Y = -22f) ────────────────
@@ -1532,7 +1564,81 @@ namespace HeavyVehiclesWorld.Systems
             return t;
         }
 
-        private void CreateTouchButton(GameObject parent, string name, string label, Vector2 anchor, Vector2 pos, Vector2 size, Color col, System.Action onDown, System.Action onUp)
+        private void BuildGearShifterPanel(GameObject canvasGo)
+        {
+            var panelGo = new GameObject("Panel_GearShifter");
+            panelGo.transform.SetParent(canvasGo.transform, false);
+            var panelRect = panelGo.AddComponent<RectTransform>();
+            panelRect.anchorMin = new Vector2(1f, 0f);
+            panelRect.anchorMax = new Vector2(1f, 0f);
+            panelRect.anchoredPosition = new Vector2(-384f, 132f);
+            panelRect.sizeDelta = new Vector2(118f, 212f);
+
+            var panelImg = panelGo.AddComponent<Image>();
+            panelImg.sprite = HVW_ControlArt.GetGearPanelSprite();
+            panelImg.color = Color.white;
+
+            CreateText(panelGo, "Txt_GearHeader", "GEAR", 12, TextAnchor.MiddleCenter,
+                new Vector2(0f, 88f), new Vector2(100f, 20f), new Color(0.68f, 0.78f, 0.90f));
+
+            var frontGo = CreateClickButton(panelGo, "Btn_GearFront", "F  FRONT",
+                new Vector2(0.5f, 0.5f), new Vector2(0f, 50f), new Vector2(100f, 50f),
+                new Color(0.14f, 0.74f, 0.42f, 0.98f),
+                () => { SetActiveGear(GearState.Drive); },
+                HVW_ControlArt.GetPillSprite());
+            _gearFrontImg = frontGo.GetComponent<Image>();
+            _gearFrontTxt = frontGo.GetComponentInChildren<Text>();
+
+            var neutralGo = CreateClickButton(panelGo, "Btn_GearNeutral", "N  NEUTRAL",
+                new Vector2(0.5f, 0.5f), new Vector2(0f, -6f), new Vector2(100f, 46f),
+                new Color(0.16f, 0.20f, 0.26f, 0.92f),
+                () => { SetActiveGear(GearState.Neutral); },
+                HVW_ControlArt.GetPillSprite());
+            _gearNeutralImg = neutralGo.GetComponent<Image>();
+            _gearNeutralTxt = neutralGo.GetComponentInChildren<Text>();
+
+            var rearGo = CreateClickButton(panelGo, "Btn_GearRear", "R  REAR",
+                new Vector2(0.5f, 0.5f), new Vector2(0f, -62f), new Vector2(100f, 50f),
+                new Color(0.16f, 0.20f, 0.26f, 0.92f),
+                () => { SetActiveGear(GearState.Reverse); },
+                HVW_ControlArt.GetPillSprite());
+            _gearRearImg = rearGo.GetComponent<Image>();
+            _gearRearTxt = rearGo.GetComponentInChildren<Text>();
+
+            RefreshGearButtonsUI();
+        }
+
+        public void SetActiveGear(GearState gear)
+        {
+            if (_activeVehicle == null) return;
+            _activeVehicle.SetGear(gear);
+            if (_activeVehicle.rb != null && _activeVehicle.rb.IsSleeping())
+                _activeVehicle.rb.WakeUp();
+            RefreshGearButtonsUI();
+            UpdateHUD();
+        }
+
+        private void RefreshGearButtonsUI()
+        {
+            GearState active = _activeVehicle != null ? _activeVehicle.currentGear : GearState.Drive;
+            _lastHudGear = active;
+
+            ApplyGearPillStyle(_gearFrontImg, _gearFrontTxt, active == GearState.Drive,
+                new Color(0.12f, 0.72f, 0.38f, 0.98f));
+            ApplyGearPillStyle(_gearNeutralImg, _gearNeutralTxt, active == GearState.Neutral,
+                new Color(0.88f, 0.58f, 0.10f, 0.98f));
+            ApplyGearPillStyle(_gearRearImg, _gearRearTxt, active == GearState.Reverse,
+                new Color(0.86f, 0.22f, 0.20f, 0.98f));
+        }
+
+        private static void ApplyGearPillStyle(Image img, Text txt, bool selected, Color activeCol)
+        {
+            Color inactiveCol = new Color(0.16f, 0.20f, 0.26f, 0.92f);
+            if (img != null) img.color = selected ? activeCol : inactiveCol;
+            if (txt != null) txt.color = selected ? Color.white : new Color(0.68f, 0.74f, 0.82f, 0.90f);
+        }
+
+        private void CreateTouchButton(GameObject parent, string name, string label, Vector2 anchor, Vector2 pos, Vector2 size, Color col, System.Action onDown, System.Action onUp, Sprite customSprite = null, float pressScale = 0.94f, int fontSize = 20)
         {
             var btnGo = new GameObject(name);
             btnGo.transform.SetParent(parent.transform, false);
@@ -1543,6 +1649,7 @@ namespace HeavyVehiclesWorld.Systems
             rect.sizeDelta = size;
 
             var img = btnGo.AddComponent<Image>();
+            if (customSprite != null) img.sprite = customSprite;
             img.color = col;
 
             var txtGo = new GameObject("Label");
@@ -1554,10 +1661,10 @@ namespace HeavyVehiclesWorld.Systems
             txtRect.offsetMax = Vector2.zero;
             var t = txtGo.AddComponent<Text>();
             t.text = label;
-            t.fontSize = 20;
+            t.fontSize = fontSize;
             t.resizeTextForBestFit = true;
             t.resizeTextMinSize = 10;
-            t.resizeTextMaxSize = 20;
+            t.resizeTextMaxSize = fontSize;
             t.horizontalOverflow = HorizontalWrapMode.Wrap;
             t.verticalOverflow = VerticalWrapMode.Truncate;
             t.fontStyle = FontStyle.Bold;
@@ -1566,22 +1673,28 @@ namespace HeavyVehiclesWorld.Systems
             t.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             if (t.font == null) t.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
 
+            var outline = txtGo.AddComponent<Outline>();
+            outline.effectColor = new Color(0f, 0f, 0f, 0.75f);
+            outline.effectDistance = new Vector2(1.4f, -1.4f);
+
             var trigger = btnGo.AddComponent<EventTrigger>();
 
+            Color pressedCol = new Color(Mathf.Min(1f, col.r * 1.25f), Mathf.Min(1f, col.g * 1.25f), Mathf.Min(1f, col.b * 1.25f), 1f);
+
             var entryDown = new EventTrigger.Entry { eventID = EventTriggerType.PointerDown };
-            entryDown.callback.AddListener((data) => { onDown(); img.color = col * 1.3f; });
+            entryDown.callback.AddListener((data) => { onDown(); img.color = pressedCol; rect.localScale = Vector3.one * pressScale; });
             trigger.triggers.Add(entryDown);
 
             var entryUp = new EventTrigger.Entry { eventID = EventTriggerType.PointerUp };
-            entryUp.callback.AddListener((data) => { onUp(); img.color = col; });
+            entryUp.callback.AddListener((data) => { onUp(); img.color = col; rect.localScale = Vector3.one; });
             trigger.triggers.Add(entryUp);
 
             var entryExit = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
-            entryExit.callback.AddListener((data) => { onUp(); img.color = col; });
+            entryExit.callback.AddListener((data) => { onUp(); img.color = col; rect.localScale = Vector3.one; });
             trigger.triggers.Add(entryExit);
         }
 
-        private GameObject CreateClickButton(GameObject parent, string name, string label, Vector2 anchor, Vector2 pos, Vector2 size, Color col, System.Action onClick)
+        private GameObject CreateClickButton(GameObject parent, string name, string label, Vector2 anchor, Vector2 pos, Vector2 size, Color col, System.Action onClick, Sprite customSprite = null)
         {
             var btnGo = new GameObject(name);
             btnGo.transform.SetParent(parent.transform, false);
@@ -1592,6 +1705,7 @@ namespace HeavyVehiclesWorld.Systems
             rect.sizeDelta = size;
 
             var img = btnGo.AddComponent<Image>();
+            if (customSprite != null) img.sprite = customSprite;
             img.color = col;
 
             var btn = btnGo.AddComponent<Button>();
@@ -1630,11 +1744,25 @@ namespace HeavyVehiclesWorld.Systems
             float dt = Time.deltaTime > 0.0001f ? Time.deltaTime : Time.fixedDeltaTime;
             if (dt <= 0.0001f) dt = 0.02f;
 
-            // Steer smoothing
+            // Combine interactive steering wheel drag + left/right steer pads cleanly
             float targetSteer = 0f;
+            bool wheelHeld = _steeringWheelControl != null && _steeringWheelControl.IsHeld;
+            if (wheelHeld) targetSteer += _steeringWheelControl.SteerOutput;
             if (_steerLeftHeld) targetSteer -= 1f;
             if (_steerRightHeld) targetSteer += 1f;
-            _currentSteer = Mathf.MoveTowards(_currentSteer, targetSteer, dt * 5f);
+            targetSteer = Mathf.Clamp(targetSteer, -1f, 1f);
+
+            float steerSpeed = wheelHeld ? 14f : ((_steerLeftHeld || _steerRightHeld) ? 5.5f : 6.5f);
+            _currentSteer = Mathf.MoveTowards(_currentSteer, targetSteer, dt * steerSpeed);
+
+            // Sync visual steering wheel rotation with touch OR keyboard steering
+            float visualSteer = (Mathf.Abs(_currentSteer) > 0.01f || wheelHeld || _steerLeftHeld || _steerRightHeld)
+                ? _currentSteer
+                : InputManagerProxy.Steer;
+            if (_steeringWheelControl != null)
+            {
+                _steeringWheelControl.SetVisualSteer(visualSteer);
+            }
 
             // Throttle & Brake smoothing
             float targetThrottle = _accelHeld ? 1f : 0f;
@@ -1672,18 +1800,33 @@ namespace HeavyVehiclesWorld.Systems
             if (_speedometerText != null)
                 _speedometerText.text = $"{Mathf.RoundToInt(speedKmh)} KM/H";
 
+            if (_activeVehicle.currentGear != _lastHudGear)
+            {
+                RefreshGearButtonsUI();
+            }
+
             if (_gearText != null)
             {
-                string gearStr = "GEAR: D1";
-                if (_brakeHeld && speedKmh < 0.5f)
-                    gearStr = "GEAR: R";
-                else if (_activeVehicle.currentGear == GearState.Reverse)
-                    gearStr = "GEAR: R";
+                if (_activeVehicle.currentGear == GearState.Reverse)
+                {
+                    _gearText.text = "GEAR: REAR (R)";
+                    _gearText.color = new Color(1.0f, 0.36f, 0.32f);
+                }
                 else if (_activeVehicle.currentGear == GearState.Neutral)
-                    gearStr = "GEAR: N";
+                {
+                    _gearText.text = "GEAR: NEUTRAL";
+                    _gearText.color = new Color(1.0f, 0.78f, 0.22f);
+                }
                 else
-                    gearStr = "GEAR: D1";
-                _gearText.text = gearStr;
+                {
+                    string gearSuffix = "";
+                    if (_activeVehicle is CarController cc && cc.currentGearIndex >= 2)
+                        gearSuffix = $" D{cc.currentGearIndex - 1}";
+                    else if (_activeVehicle is TruckController tk && tk.currentGearIndex >= 2)
+                        gearSuffix = $" D{tk.currentGearIndex - 1}";
+                    _gearText.text = $"GEAR: FRONT{gearSuffix}";
+                    _gearText.color = new Color(0.28f, 0.92f, 0.56f);
+                }
             }
 
             if (_vehicleNameText != null)
@@ -1762,6 +1905,8 @@ namespace HeavyVehiclesWorld.Systems
             _accelHeld = false;
             _brakeHeld = false;
             _handbrakeHeld = false;
+            if (_steeringWheelControl != null)
+                _steeringWheelControl.ForceReset();
 
             if (GameManager.Instance != null)
             {
@@ -1769,6 +1914,7 @@ namespace HeavyVehiclesWorld.Systems
             }
 
             UpdateActionUI();
+            RefreshGearButtonsUI();
             UpdateHUD();
         }
 

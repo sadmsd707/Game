@@ -1990,3 +1990,21 @@ if (targetRb != null && h.collider.attachedRigidbody == targetRb) continue;
 - Verified `[ModelLoader] Done — 6 real models, 0 placeholders` in runtime `Player.log`, visually inspected all updated `Step4_*.png` shots + `Step4_World_Overview.png`, and rebuilt signed Android ARM64 APK (`v1.37-b7`).
 
 ---
+### Change #52 | 2026-12-17 | Interactive Steering Wheel, ACC/STOP Pedals & Explicit Front/Neutral/Rear Gearbox Across All 6 Vehicles
+
+**Files changed:**
+- `Assets/Scripts/Systems/HVW_ControlArt.cs` (NEW — anti-aliased procedural 2D SDF sprite generator for realistic steering wheel, ribbed `ACC` accelerator pedal, wide `STOP` brake pedal, gear gate panel, and rounded shifter pills)
+- `Assets/Scripts/Systems/HVW_SteeringWheelControl.cs` (NEW — interactive draggable touch/mouse steering wheel widget outputting smooth `[-1, +1]` analog steer and rotating visually up to `±270°` in sync with touch & keyboard input)
+- `Assets/Scripts/Systems/HVW_WorldInitializer.cs` (MODIFIED — replaced flat steer/brake boxes with `Ctrl_SteeringWheel`, `◀ LEFT` / `RIGHT ▶` pads, ribbed `ACC` and `STOP` pedals, `P PARK` hold button, and gated `F FRONT` / `N NEUTRAL` / `R REAR` shifter panel; updated top HUD `GEAR:` readout)
+- `Assets/Scripts/Vehicles/CarController.cs`, `TruckController.cs`, `TractorController.cs`, `JCBController.cs`, `ExcavatorController.cs`, `HarvesterController.cs` (MODIFIED — removed brake-triggered auto-reverse hacks; enforced strict `GearState.Drive / Neutral / Reverse` driving so `ACC` drives forward in `Front`, revs cleanly at 0 torque in `Neutral`, and drives backward in `Rear`, while `STOP` brakes cleanly without auto-shifting; fixed `CarController` double-multiplied steering bug and inverted/missing negative torque in `Truck`, `Tractor`, and `JCB` reverse gears; separated JCB/Excavator manual arm inputs from `LeftJoystick` onto `RightJoystick`)
+- `Assets/Scripts/Controls/InputManager.cs` & `InputManagerProxy` (MODIFIED — added arrow-key fallback alongside WASD and additive clamp mobile axis handling)
+- `Assets/Editor/HVW_ControlsVerification.cs` (NEW — headless physics & HUD verification suite testing `Drive`, `Neutral`, `Reverse`, `STOP`, and proportional steering across all 6 vehicles)
+- `Builds/Windows/HeavyVehiclesWorld.exe` & `Builds/Android/HeavyVehiclesWorld_v1.37-b7.apk` (REBUILT — `101,276,142` bytes signed APK)
+- `Builds/Screenshots/Step4_*.png` (UPDATED — 19 runtime screenshots showing the new HUD)
+
+**What changed:**
+- Added a realistic draggable steering wheel + left/right steer buttons, `ACC` accelerator pedal, `STOP` brake pedal, `PARK` button, and vertical `FRONT / NEUTRAL / REAR` gear selector on the HUD with zero overlap over vehicle action buttons.
+- Verified with `HVW_ControlsVerification.RunAllChecks` (`WheelCollider` + `Rigidbody` simulation across all 6 vehicles) and visually verified all updated `Step4_*.png` captures from `HeavyVehiclesWorld.exe -hvwScreenshots`.
+
+---
+

@@ -110,6 +110,7 @@ namespace HeavyVehiclesWorld.Vehicles
         protected override void Update()
         {
             base.Update();
+            UpdateEngineSound();
             HandleExtras();
         }
 
@@ -128,49 +129,68 @@ namespace HeavyVehiclesWorld.Vehicles
             _brakeInput     = InputManagerProxy.Brake;
             _handBrakeInput = InputManagerProxy.HandBrake;
 
+            throttleInput = throttle;
+            brakeInput    = _brakeInput;
+
             if (rb != null)
                 currentSpeed = rb.linearVelocity.magnitude * 3.6f; // km/h
 
-            // Automatic Forward / Reverse Transition
-            if (currentGearIndex >= 2) // In Forward gear
+            // Explicit gear selection controlled by Front / Neutral / Rear selector
+            if (currentGear == GearState.Reverse)
             {
-                if (currentSpeed < 1.5f && _brakeInput > 0.3f && throttle < 0.1f)
-                {
-                    currentGearIndex = 0; // Switch to Reverse
-                    currentGear = GearState.Reverse;
-                }
+                currentGearIndex = 0;
             }
-            else if (currentGearIndex == 0) // In Reverse gear
+            else if (currentGear == GearState.Neutral)
             {
-                if (currentSpeed < 1.5f && throttle > 0.3f && _brakeInput < 0.1f)
-                {
-                    currentGearIndex = 2; // Switch to Drive 1
-                    currentGear = GearState.Drive;
-                }
+                currentGearIndex = 1;
+            }
+            else if (currentGearIndex < 2)
+            {
+                currentGearIndex = 2;
             }
 
             float ratio = (gearRatios != null && currentGearIndex >= 0 && currentGearIndex < gearRatios.Length)
                 ? gearRatios[currentGearIndex] : 3.5f;
 
             float wheelRPM = (rearLeft != null) ? WheelPhysicsHelper.GetWheelRPM(rearLeft) : 0f;
-            engineRPM = Mathf.Clamp(
-                WheelPhysicsHelper.ComputeEngineRPM(wheelRPM, ratio, finalDriveRatio),
-                idleRPM, maxRPM);
+            if (currentGear == GearState.Neutral)
+            {
+                float targetRev = Mathf.Lerp(idleRPM, maxRPM * 0.85f, throttle);
+                engineRPM = Mathf.Lerp(engineRPM, targetRev, Time.fixedDeltaTime * 8f);
+            }
+            else
+            {
+                float rpmFromWheels = WheelPhysicsHelper.ComputeEngineRPM(wheelRPM, ratio, finalDriveRatio);
+                float stallBoost = throttle * 1600f;
+                engineRPM = Mathf.Clamp(Mathf.Max(rpmFromWheels, idleRPM + stallBoost), idleRPM, maxRPM);
+            }
 
             float torqueMult = (engineTorqueCurve != null) ? engineTorqueCurve.Evaluate(engineRPM) : 1f;
             float appliedTorque = 0f;
-            float serviceBrake = 0f;
+            float serviceBrake = _brakeInput * brakeTorque;
 
-            if (currentGearIndex == 0) // Reverse
+            if (currentGear == GearState.Neutral)
             {
-                // When in reverse, brake pedal acts as accelerator backwards
-                appliedTorque = -_brakeInput * motorTorque * torqueMult;
-                serviceBrake  = throttle * brakeTorque;
+                appliedTorque = 0f;
             }
-            else if (currentGearIndex >= 2) // Forward gears
+            else if (_brakeInput > 0.05f)
+            {
+                appliedTorque = 0f;
+            }
+            else if (currentGear == GearState.Reverse)
+            {
+                // Reverse accelerates backwards on ACC up to controlled reverse speed
+                appliedTorque = (currentSpeed < 34f) ? -throttle * motorTorque * torqueMult * 0.75f : 0f;
+            }
+            else // GearState.Drive (Front)
             {
                 appliedTorque = throttle * motorTorque * torqueMult;
-                serviceBrake  = _brakeInput * brakeTorque;
+            }
+
+            // Gentle stationary hold on flat/sloped ground when pedals are released in F/R
+            if (currentGear != GearState.Neutral && throttle < 0.02f && _brakeInput < 0.02f && currentSpeed < 0.6f)
+            {
+                serviceBrake = 250f;
             }
 
             WheelPhysicsHelper.ApplyMotorTorque(_driveWheels, appliedTorque);
@@ -196,9 +216,8 @@ namespace HeavyVehiclesWorld.Vehicles
             // Speed-sensitive steering limiting: prevents sharp twitching and flipping at high speed
             float speedFactor = Mathf.Clamp01(currentSpeed / 120f);
             float steerLimit = Mathf.Lerp(maxSteerAngle, 14f, speedFactor);
-            float steer = _smoothedSteer * steerLimit;
 
-            WheelPhysicsHelper.ApplySteering(_steerWheels, steer, steerLimit);
+            WheelPhysicsHelper.ApplySteering(_steerWheels, _smoothedSteer, steerLimit);
         }
 
         public void ApplyAntiRoll(WheelCollider left, WheelCollider right)
@@ -395,9 +414,9 @@ namespace HeavyVehiclesWorld.Vehicles
                 if (Mathf.Abs(MobileThrottle) > 0.01f) return MobileThrottle;
 #if ENABLE_INPUT_SYSTEM
                 var gp = UnityEngine.InputSystem.Gamepad.current;
-                if (gp != null) return gp.rightTrigger.ReadValue();
-                return UnityEngine.InputSystem.Keyboard.current != null
-                    && UnityEngine.InputSystem.Keyboard.current.wKey.isPressed ? 1f : 0f;
+                if (gp != null && gp.rightTrigger.ReadValue() > 0.01f) return gp.rightTrigger.ReadValue();
+                var kb = UnityEngine.InputSystem.Keyboard.current;
+                return kb != null && (kb.wKey.isPressed || kb.upArrowKey.isPressed) ? 1f : 0f;
 #else
                 return Mathf.Max(0f, Input.GetAxis("Vertical"));
 #endif
@@ -411,9 +430,9 @@ namespace HeavyVehiclesWorld.Vehicles
                 if (Mathf.Abs(MobileBrake) > 0.01f) return MobileBrake;
 #if ENABLE_INPUT_SYSTEM
                 var gp = UnityEngine.InputSystem.Gamepad.current;
-                if (gp != null) return gp.leftTrigger.ReadValue();
-                return UnityEngine.InputSystem.Keyboard.current != null
-                    && UnityEngine.InputSystem.Keyboard.current.sKey.isPressed ? 1f : 0f;
+                if (gp != null && gp.leftTrigger.ReadValue() > 0.01f) return gp.leftTrigger.ReadValue();
+                var kb = UnityEngine.InputSystem.Keyboard.current;
+                return kb != null && (kb.sKey.isPressed || kb.downArrowKey.isPressed) ? 1f : 0f;
 #else
                 return Mathf.Max(0f, -Input.GetAxis("Vertical"));
 #endif
@@ -427,12 +446,13 @@ namespace HeavyVehiclesWorld.Vehicles
                 if (Mathf.Abs(MobileSteer) > 0.01f) return MobileSteer;
 #if ENABLE_INPUT_SYSTEM
                 var gp = UnityEngine.InputSystem.Gamepad.current;
-                if (gp != null) return gp.leftStick.x.ReadValue();
+                if (gp != null && Mathf.Abs(gp.leftStick.x.ReadValue()) > 0.05f) return gp.leftStick.x.ReadValue();
                 float steer = 0f;
-                if (UnityEngine.InputSystem.Keyboard.current != null)
+                var kb = UnityEngine.InputSystem.Keyboard.current;
+                if (kb != null)
                 {
-                    if (UnityEngine.InputSystem.Keyboard.current.aKey.isPressed) steer -= 1f;
-                    if (UnityEngine.InputSystem.Keyboard.current.dKey.isPressed) steer += 1f;
+                    if (kb.aKey.isPressed || kb.leftArrowKey.isPressed) steer -= 1f;
+                    if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) steer += 1f;
                 }
                 return steer;
 #else

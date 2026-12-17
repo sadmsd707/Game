@@ -164,29 +164,24 @@ namespace HeavyVehiclesWorld.Vehicles
                 return;
             }
 
-            // Automatic Forward / Reverse Transition
-            if (currentGear == GearState.Drive)
+            throttleInput = rawThrottle;
+            brakeInput    = rawBrake;
+
+            // STOP button / Brake always brakes smoothly regardless of gear
+            if (rawBrake > 0.05f)
             {
-                if (currentSpeed < 0.8f && rawBrake > 0.3f && rawThrottle < 0.1f)
-                {
-                    currentGear = GearState.Reverse;
-                }
-            }
-            else if (currentGear == GearState.Reverse)
-            {
-                if (currentSpeed < 0.8f && rawThrottle > 0.3f && rawBrake < 0.1f)
-                {
-                    currentGear = GearState.Drive;
-                }
+                ApplyBrakeTorque(rawBrake * brakeForce);
+                return;
             }
 
-            if (currentGear == GearState.Drive)
+            if (currentGear == GearState.Neutral)
             {
-                if (rawBrake > 0.05f)
-                {
-                    ApplyBrakeTorque(rawBrake * brakeForce);
-                }
-                else if (rawThrottle > 0.05f)
+                ApplyMotorTorque(0f);
+                ReleaseBrakes();
+            }
+            else if (currentGear == GearState.Drive)
+            {
+                if (rawThrottle > 0.05f)
                 {
                     ReleaseBrakes();
                     float torque = (currentSpeed < topSpeedKmh) ? rawThrottle * motorTorque : 0f;
@@ -197,17 +192,13 @@ namespace HeavyVehiclesWorld.Vehicles
                     ApplyBrakeTorque(idleBrakeTorque);
                 }
             }
-            else // GearState.Reverse
+            else // GearState.Reverse (Rear)
             {
                 if (rawThrottle > 0.05f)
                 {
-                    ApplyBrakeTorque(rawThrottle * brakeForce);
-                }
-                else if (rawBrake > 0.05f)
-                {
                     ReleaseBrakes();
-                    float reverseTopSpeed = 10f;
-                    float torque = (currentSpeed < reverseTopSpeed) ? -rawBrake * motorTorque * 0.75f : 0f;
+                    float reverseTopSpeed = 12f;
+                    float torque = (currentSpeed < reverseTopSpeed) ? -rawThrottle * motorTorque * 0.75f : 0f;
                     ApplyMotorTorque(torque);
                 }
                 else
@@ -230,8 +221,8 @@ namespace HeavyVehiclesWorld.Vehicles
             float steerLimit = Mathf.Lerp(maxSteerAngle, 14f, speedFactor);
             float targetSteer = steerInput * steerLimit;
 
-            if (wheelFL != null) wheelFL.steerAngle = Mathf.MoveTowards(wheelFL.steerAngle, targetSteer, 80f * Time.fixedDeltaTime);
-            if (wheelFR != null) wheelFR.steerAngle = Mathf.MoveTowards(wheelFR.steerAngle, targetSteer, 80f * Time.fixedDeltaTime);
+            if (wheelFL != null) wheelFL.steerAngle = Mathf.MoveTowards(wheelFL.steerAngle, targetSteer, 110f * Time.fixedDeltaTime);
+            if (wheelFR != null) wheelFR.steerAngle = Mathf.MoveTowards(wheelFR.steerAngle, targetSteer, 110f * Time.fixedDeltaTime);
         }
 
         private void ApplyMotorTorque(float torque)

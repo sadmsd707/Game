@@ -153,34 +153,49 @@ namespace HeavyVehiclesWorld.Vehicles
             float rawThrottle = InputManagerProxy.Throttle;
             float rawBrake    = InputManagerProxy.Brake;
 
-            // Seamless auto-reverse when stopped
-            if (currentSpeed < 1.5f && rawBrake > 0.1f && rawThrottle < 0.05f)
-            {
-                currentGearIndex = 0; // Reverse
-            }
-            else if (rawThrottle > 0.1f && currentGearIndex == 0)
-            {
-                currentGearIndex = 2; // 1st forward gear
-            }
+            throttleInput = rawThrottle;
+            brakeInput    = rawBrake;
 
-            float throttle   = (currentGearIndex == 0) ? rawBrake : rawThrottle;
-            float brakeInput = (currentGearIndex == 0) ? rawThrottle : rawBrake;
+            // Explicit gear selection controlled by Front / Neutral / Rear selector
+            if (currentGear == GearState.Reverse)
+                currentGearIndex = 0;
+            else if (currentGear == GearState.Neutral)
+                currentGearIndex = 1;
+            else if (currentGearIndex < 2)
+                currentGearIndex = 2;
 
             float ratio    = (gearRatios != null && currentGearIndex < gearRatios.Length) ? gearRatios[currentGearIndex] : 1.0f;
             float wheelRPM = (rearLeft != null) ? WheelPhysicsHelper.GetWheelRPM(rearLeft) : 0f;
-            engineRPM = Mathf.Clamp(
-                WheelPhysicsHelper.ComputeEngineRPM(wheelRPM, ratio, finalDriveRatio),
-                idleRPM, maxRPM);
+            if (currentGear == GearState.Neutral)
+            {
+                float targetRev = Mathf.Lerp(idleRPM, maxRPM * 0.85f, rawThrottle);
+                engineRPM = Mathf.Lerp(engineRPM, targetRev, Time.fixedDeltaTime * 8f);
+            }
+            else
+            {
+                float rpmFromWheels = WheelPhysicsHelper.ComputeEngineRPM(wheelRPM, ratio, finalDriveRatio);
+                float stallBoost = rawThrottle * 900f;
+                engineRPM = Mathf.Clamp(Mathf.Max(rpmFromWheels, idleRPM + stallBoost), idleRPM, maxRPM);
+            }
 
             float torqueMult    = engineTorqueCurve.Evaluate(engineRPM);
-            float appliedTorque = (currentGearIndex == 1) ? 0f
-                                 : throttle * motorTorque * torqueMult;
+            float appliedTorque = 0f;
+            if (currentGear == GearState.Drive && rawBrake <= 0.05f)
+            {
+                appliedTorque = rawThrottle * motorTorque * torqueMult;
+            }
+            else if (currentGear == GearState.Reverse && rawBrake <= 0.05f && currentSpeed < 22f)
+            {
+                appliedTorque = -rawThrottle * motorTorque * torqueMult * 0.75f;
+            }
 
             if (_driveWheels != null)
                 WheelPhysicsHelper.ApplyMotorTorque(_driveWheels, appliedTorque);
 
-            // Progressive air-brake build-up
-            float targetBrake = brakeInput * maxBrakeTorque;
+            // Progressive air-brake build-up + standstill hill-hold when idle in gear
+            float targetBrake = rawBrake > 0.05f
+                ? rawBrake * maxBrakeTorque
+                : (currentGear != GearState.Neutral && rawThrottle < 0.02f && currentSpeed < 0.8f ? 1500f : 0f);
             _currentBrakeTorque = Mathf.MoveTowards(
                 _currentBrakeTorque, targetBrake,
                 _airBrakeBuildRate * Time.fixedDeltaTime);
